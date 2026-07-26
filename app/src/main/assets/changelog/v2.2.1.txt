@@ -1,0 +1,20 @@
+FLOW CHANGE LOG
+VERSION: 2.2.1
+DATE: 2026-07-23
+STATUS: PRE-RELEASE
+
+NEW FEATURES
+- Discord RPC support by @PastaHimself
+- TV UI support by @PastaHimself
+
+IMPROVEMENTS
+- Slimmer player seekbar segment gaps #786
+- Improve restricted content filtering #783
+- Improve EQ and add it for video player #781
+- Improve playback speed
+
+FIXES AND STABILITY
+- Fix crash issues
+
+DEPENDENCY
+- Bump NewPipeExtractor to v0.26.4

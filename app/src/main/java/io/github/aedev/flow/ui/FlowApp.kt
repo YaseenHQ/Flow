@@ -373,8 +373,6 @@ fun FlowApp(
 
     LaunchedEffect(pendingWidgetRoute) {
         pendingWidgetRoute?.let { route ->
-            // Cold start: suspend until the NavHost has set its graph (first back-stack
-            // entry emitted) — navigating earlier throws "graph has not been set".
             navController.currentBackStackEntryFlow.first()
             navController.navigate(route)
             onWidgetRouteConsumed()
@@ -592,10 +590,6 @@ fun FlowApp(
                     val activeRoute = navController.currentBackStackEntry?.destination?.route
                     if (activeRoute == route) {
                         TabScrollEventBus.emitScrollToTop(route)
-                    } else if (route == defaultStartRoute) {
-                        selectedBottomNavIndex.intValue = index
-                        currentRoute.value = route
-                        navController.popBackStack(defaultStartRoute, inclusive = false)
                     } else {
                         selectedBottomNavIndex.intValue = index
                         currentRoute.value = route

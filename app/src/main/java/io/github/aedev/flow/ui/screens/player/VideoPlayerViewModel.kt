@@ -6,6 +6,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.aedev.flow.data.local.*
 import io.github.aedev.flow.data.model.Video
+import io.github.aedev.flow.data.model.Comment
+import io.github.aedev.flow.data.model.distinctByNonBlankKey
+import io.github.aedev.flow.data.model.mergeDistinctByNonBlankKey
 import io.github.aedev.flow.data.local.entity.WatchHistoryEntity
 import io.github.aedev.flow.data.recommendation.FlowNeuroEngine
 import io.github.aedev.flow.ui.components.FeedInvalidationBus
@@ -115,6 +118,7 @@ class VideoPlayerViewModel @Inject constructor(
     private var playbackLoadToken: Long = 0L
     private var loadingVideoId: String? = null
     private var playbackAbandonedVideoId: String? = null
+    private var clearedUnplayableVideoId: String? = null
     private var channelMetadataJob: Job? = null
     private var channelMetadataVideoId: String? = null
     private var relatedVideosJob: Job? = null
@@ -298,6 +302,7 @@ class VideoPlayerViewModel @Inject constructor(
                 if (streamExpiryCount > MAX_STREAM_EXPIRY_RETRIES) {
                     Log.e("VideoPlayerViewModel", "Stream expiry retry limit ($MAX_STREAM_EXPIRY_RETRIES) reached for $videoId — giving up")
                     playbackAbandonedVideoId = videoId
+                    playerPreferences.markVideoUnplayable(videoId)
                     cancelActivePlaybackLoad(invalidateToken = true)
                     EnhancedPlayerManager.getInstance().getPlayer()?.let { p ->
                         p.stop()
@@ -362,6 +367,7 @@ class VideoPlayerViewModel @Inject constructor(
             EnhancedPlayerManager.getInstance().playbackAbandonedEvent.collect {
                 val videoId = _uiState.value.cachedVideo?.id ?: return@collect
                 playbackAbandonedVideoId = videoId
+                playerPreferences.markVideoUnplayable(videoId)
                 cancelActivePlaybackLoad(invalidateToken = true)
                 Log.w("VideoPlayerViewModel", "Playback abandoned for $videoId — surfacing terminal error")
                 _uiState.update {
@@ -381,6 +387,14 @@ class VideoPlayerViewModel @Inject constructor(
                         queueTitle = playerState.queueTitle
                     )
                 }
+
+                // A video that prepares successfully is not unplayable, whatever a past failure said.
+                playerState.currentVideoId
+                    ?.takeIf { playerState.isPrepared && it != clearedUnplayableVideoId }
+                    ?.let { preparedVideoId ->
+                        clearedUnplayableVideoId = preparedVideoId
+                        playerPreferences.clearVideoUnplayable(preparedVideoId)
+                    }
 
                 // Handle external video id changes (e.g. from queue auto-advance)
                 playerState.currentVideoId?.let { videoId ->
@@ -1250,6 +1264,16 @@ class VideoPlayerViewModel @Inject constructor(
                     }
                 }
 
+                // Startup-critical disk reads, resolved in parallel with stream extraction so the
+                // playback-preparation path below never blocks on DataStore/DB.
+                val savedPositionDeferred = async(PerformanceDispatcher.diskIO) {
+                    resumePositionOverrideMs?.takeIf { it > 0L }
+                        ?: viewHistory.getPlaybackPosition(videoId).first()
+                }
+                val autoplayDeferred = async(PerformanceDispatcher.diskIO) {
+                    playerPreferences.autoplayEnabled.first()
+                }
+
                 viewModelScope.launch(PerformanceDispatcher.networkIO) {
                     if (playerPreferences.rytdEnabled.first()) {
                         withTimeoutOrNull(5000L) { fetchReturnYouTubeDislike(videoId) }?.let { dislikeCount ->
@@ -1393,23 +1417,26 @@ class VideoPlayerViewModel @Inject constructor(
                     }
 
                     if (streamInfo != null) {
-                        // Record interaction for Flow Neuro Engine
-                        try {
-                            val video = Video(
-                                id = videoId,
-                                title = streamInfo.name ?: "",
-                                channelName = streamInfo.uploaderName ?: "",
-                                channelId = streamInfo.uploaderUrl?.split("/")?.last() ?: "",
-                                thumbnailUrl = streamInfo.thumbnails?.maxByOrNull { it.height }?.url ?: "",
-                                duration = streamInfo.duration.toInt(),
-                                viewCount = streamInfo.viewCount,
-                                uploadDate = "",
-                                description = streamInfo.description?.content ?: "",
-                                tags = streamInfo.tags ?: emptyList()
-                            )
-                            FlowNeuroEngine.onVideoInteraction(context, video, InteractionType.CLICK)
-                        } catch (e: Exception) {
-                            Log.e("VideoPlayerViewModel", "Failed to record interaction", e)
+                        // Record interaction for Flow Neuro Engine — off the startup path: it takes
+                        // the brain mutex and updates vectors, none of which first frame needs.
+                        viewModelScope.launch(PerformanceDispatcher.diskIO) {
+                            try {
+                                val video = Video(
+                                    id = videoId,
+                                    title = streamInfo.name ?: "",
+                                    channelName = streamInfo.uploaderName ?: "",
+                                    channelId = streamInfo.uploaderUrl?.split("/")?.last() ?: "",
+                                    thumbnailUrl = streamInfo.thumbnails?.maxByOrNull { it.height }?.url ?: "",
+                                    duration = streamInfo.duration.toInt(),
+                                    viewCount = streamInfo.viewCount,
+                                    uploadDate = "",
+                                    description = streamInfo.description?.content ?: "",
+                                    tags = streamInfo.tags ?: emptyList()
+                                )
+                                FlowNeuroEngine.onVideoInteraction(context, video, InteractionType.CLICK)
+                            } catch (e: Exception) {
+                                Log.e("VideoPlayerViewModel", "Failed to record interaction", e)
+                            }
                         }
 
                         val realTitle = streamInfo.name?.takeIf { it.isNotBlank() }
@@ -1527,8 +1554,8 @@ class VideoPlayerViewModel @Inject constructor(
                             ?.let(::flowOf)
                             ?: viewHistory.getPlaybackPosition(videoId)
                         
-                        // Load autoplay preference
-                        val autoplay = playerPreferences.autoplayEnabled.first()
+                        // Autoplay preference was read in parallel with extraction
+                        val autoplay = autoplayDeferred.await()
                         EnhancedPlayerManager.getInstance().setAutoplayCandidates(
                             sourceVideoId = videoId,
                             videos = relatedVideos,
@@ -1585,7 +1612,7 @@ class VideoPlayerViewModel @Inject constructor(
                                 videoStreams = effectiveVideoStreams,
                                 audioStreams = effectiveAudioStreams,
                                 subtitles = mergedSubtitleStreams,
-                                savedPosition = savedPosition.first(),
+                                savedPosition = savedPositionDeferred.await(),
                                 localFilePath = localFilePath,
                                 offlineSegments = offlineSegments,
                                 hlsUrl = liveHlsUrl,
@@ -1845,6 +1872,9 @@ class VideoPlayerViewModel @Inject constructor(
                         )
                     } else if (!tryEnterUpcomingState(videoId, emptyList(), loadToken)) {
                         val videoError = VideoErrorMapper.from(context, e, videoId)
+                        if (!videoError.isRetryable) {
+                            playerPreferences.markVideoUnplayable(videoId)
+                        }
                         _uiState.update {
                             it.copy(
                                 isLoading = false,
@@ -2953,7 +2983,7 @@ class VideoPlayerViewModel @Inject constructor(
                 if (_uiState.value.cachedVideo?.id != videoId) return@launch
                 val (comments, nextPage) = repository.getComments(videoId)
                 if (_uiState.value.cachedVideo?.id != videoId) return@launch
-                _commentsState.value = comments
+                _commentsState.value = comments.distinctByNonBlankKey(Comment::id)
                 commentsNextPage = nextPage
                 _hasMoreComments.value = nextPage != null
             } catch (e: Exception) {
@@ -2971,7 +3001,10 @@ class VideoPlayerViewModel @Inject constructor(
             _isLoadingMoreComments.value = true
             try {
                 val (newComments, newNextPage) = repository.getMoreComments(videoId, nextPage)
-                _commentsState.value = _commentsState.value + newComments
+                _commentsState.value = _commentsState.value.mergeDistinctByNonBlankKey(
+                    newComments,
+                    Comment::id
+                )
                 commentsNextPage = newNextPage
                 _hasMoreComments.value = newNextPage != null
             } catch (e: Exception) {
@@ -2995,7 +3028,7 @@ class VideoPlayerViewModel @Inject constructor(
                 _commentsState.value = _commentsState.value.map { c ->
                     if (c.id == comment.id) {
                         c.copy(
-                            replies = replies,
+                            replies = replies.distinctByNonBlankKey(Comment::id),
                             repliesPage = nextPage
                         )
                     } else c
@@ -3018,7 +3051,10 @@ class VideoPlayerViewModel @Inject constructor(
                 _commentsState.value = _commentsState.value.map { currentComment ->
                     if (currentComment.id == comment.id) {
                         currentComment.copy(
-                            replies = currentComment.replies + replies,
+                            replies = currentComment.replies.mergeDistinctByNonBlankKey(
+                                replies,
+                                Comment::id
+                            ),
                             repliesPage = nextPage
                         )
                     } else currentComment

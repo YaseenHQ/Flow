@@ -29,6 +29,11 @@ const val DEFAULT_FULLSCREEN_SEEKBAR_PADDING_DP = 48
 const val MAX_FULLSCREEN_SEEKBAR_PADDING_DP = 120
 val DEFAULT_NAV_TAB_ORDER = listOf(0, 1, 2, 3, 4, 5, 6)
 
+private const val MAX_UNPLAYABLE_VIDEO_IDS = 300
+
+private fun String?.decodeUnplayableIds(): Set<String> =
+    if (isNullOrBlank()) emptySet() else splitToSequence('\n').filter { it.isNotBlank() }.toCollection(LinkedHashSet())
+
 class PlayerPreferences(context: Context) {
     private val context: Context = context.applicationContext
     
@@ -282,6 +287,10 @@ class PlayerPreferences(context: Context) {
         val SUBSCRIPTION_SHOW_LIVE = booleanPreferencesKey("subscription_show_live")
         val SUBSCRIPTION_SHORTS_EXCLUDED_CHANNELS = stringSetPreferencesKey("subscription_shorts_excluded_channels")
         val UPCOMING_VIDEO_REMINDER_IDS = stringSetPreferencesKey("upcoming_video_reminder_ids")
+
+        // Newest-first, newline-delimited so the list can be trimmed to a bounded size.
+        val UNPLAYABLE_VIDEO_IDS = stringPreferencesKey("unplayable_video_ids")
+        val HIDE_UNPLAYABLE_SUBSCRIPTIONS = booleanPreferencesKey("hide_unplayable_subscriptions")
 
         // Deep Flow (Incognito / No-Engine) mode
         val DEEP_FLOW_ACTIVE = booleanPreferencesKey("deep_flow_active")
@@ -550,7 +559,7 @@ class PlayerPreferences(context: Context) {
     // Slider Style preference
     val sliderStyle: Flow<SliderStyle> = context.playerPreferencesDataStore.data
         .map { preferences ->
-            SliderStyle.valueOf(preferences[Keys.SLIDER_STYLE] ?: SliderStyle.DEFAULT.name)
+            SliderStyle.valueOf(preferences[Keys.SLIDER_STYLE] ?: SliderStyle.METROLIST_SLIM.name)
         }
 
     suspend fun setSliderStyle(style: SliderStyle) {
@@ -1721,6 +1730,56 @@ class PlayerPreferences(context: Context) {
             val current = preferences[Keys.UPCOMING_VIDEO_REMINDER_IDS].orEmpty()
             preferences[Keys.UPCOMING_VIDEO_REMINDER_IDS] =
                 if (enabled) current + videoId else current - videoId
+        }
+    }
+
+    /** Opt-in: off by default, so the feed never hides anything unless the user asks for it. */
+    val hideUnplayableVideosFromSubscriptions: Flow<Boolean> = context.playerPreferencesDataStore.data
+        .map { preferences ->
+            preferences[Keys.HIDE_UNPLAYABLE_SUBSCRIPTIONS] ?: false
+        }
+
+    suspend fun setHideUnplayableVideosFromSubscriptions(enabled: Boolean) {
+        context.playerPreferencesDataStore.edit { preferences ->
+            preferences[Keys.HIDE_UNPLAYABLE_SUBSCRIPTIONS] = enabled
+        }
+    }
+
+    /**
+     * Videos the player has permanently given up on (restricted, removed, or otherwise
+     * unplayable). Recorded regardless of the filter toggle so that enabling
+     * [hideUnplayableVideosFromSubscriptions] takes effect retroactively.
+     */
+    val unplayableVideoIds: Flow<Set<String>> = context.playerPreferencesDataStore.data
+        .map { preferences ->
+            preferences[Keys.UNPLAYABLE_VIDEO_IDS].decodeUnplayableIds()
+        }
+
+    suspend fun markVideoUnplayable(videoId: String) {
+        if (videoId.isBlank()) return
+        context.playerPreferencesDataStore.edit { preferences ->
+            val current = preferences[Keys.UNPLAYABLE_VIDEO_IDS].decodeUnplayableIds()
+            if (current.firstOrNull() == videoId) return@edit
+            val updated = LinkedHashSet<String>(current.size + 1).apply {
+                add(videoId)
+                addAll(current)
+            }.take(MAX_UNPLAYABLE_VIDEO_IDS)
+            preferences[Keys.UNPLAYABLE_VIDEO_IDS] = updated.joinToString("\n")
+        }
+    }
+
+    /**
+     * Clears the flag when a video turns out to play fine after all. Reads before writing so the
+     * common case (video was never flagged) costs no disk write — this runs on every playback start.
+     */
+    suspend fun clearVideoUnplayable(videoId: String) {
+        if (videoId.isBlank()) return
+        val current = context.playerPreferencesDataStore.data.first()[Keys.UNPLAYABLE_VIDEO_IDS]
+            .decodeUnplayableIds()
+        if (videoId !in current) return
+        context.playerPreferencesDataStore.edit { preferences ->
+            preferences[Keys.UNPLAYABLE_VIDEO_IDS] =
+                current.asSequence().filter { it != videoId }.joinToString("\n")
         }
     }
 

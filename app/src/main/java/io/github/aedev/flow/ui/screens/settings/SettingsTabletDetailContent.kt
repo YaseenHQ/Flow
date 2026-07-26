@@ -65,5 +65,6 @@ fun SettingsTabletDetailContent(
         )
         "settings/app_icon" -> AppIconPickerScreen(onNavigateBack = keepSettingsOpen)
         "settings/diagnostics" -> DiagnosticsScreen(onNavigateBack = keepSettingsOpen)
+        "settings/discord" -> DiscordSettingsScreen(onNavigateBack = keepSettingsOpen)
     }
 }

@@ -381,7 +381,16 @@ fun NavGraphBuilder.flowAppGraph(
                     onSystemDarkThemeChange = onSystemDarkThemeChange,
                     onSystemDarkThemeVariantChange = onSystemDarkThemeVariantChange
                 )
-            }
+            },
+            onNavigateToDiscordSettings = { navController.navigate("settings/discord") }
+        )
+    }
+
+    composable("settings/discord") {
+        currentRoute.value = "settings/discord"
+        showBottomNav.value = false
+        io.github.aedev.flow.ui.screens.settings.DiscordSettingsScreen(
+            onNavigateBack = { navController.popBackStack() }
         )
     }
 

@@ -84,7 +84,6 @@ class Media3MusicService : MediaLibraryService() {
         private val CommandStop = SessionCommand(ACTION_STOP, Bundle.EMPTY)
         private val CommandSetEq = SessionCommand(ACTION_SET_EQ, Bundle.EMPTY)
         
-        // Public: the Now Playing widget sends this as a custom session command
         const val ACTION_TOGGLE_LIKE = "ACTION_TOGGLE_LIKE"
         private val CommandToggleLike = SessionCommand(ACTION_TOGGLE_LIKE, Bundle.EMPTY)
         
@@ -327,7 +326,6 @@ class Media3MusicService : MediaLibraryService() {
             
             override fun onPlaybackStateChanged(playbackState: Int) {
                 updateLocks(isPlaybackActive())
-                // READY is when duration becomes known — refresh the widget snapshot
                 widgetPublisher.publish(player)
                 if (playbackState == Player.STATE_READY) {
                     player.currentMediaItem?.mediaId?.let { mediaId ->
@@ -748,7 +746,7 @@ class Media3MusicService : MediaLibraryService() {
         Log.i(TAG, "Audio session destroyed")
 
         widgetPublisher.publishStopped()
-        
+
         lockReleaseJob?.cancel()
         lockReleaseJob = null
 
