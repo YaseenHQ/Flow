@@ -216,13 +216,19 @@ private fun LocalMediaTabSelector(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 8.dp)
-            .height(52.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.5f))
-            .padding(4.dp)
+            .padding(vertical = 8.dp),
+        contentAlignment = Alignment.Center
     ) {
-        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        BoxWithConstraints(
+            modifier = Modifier
+                .widthIn(max = 720.dp)
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .height(52.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.5f))
+                .padding(4.dp)
+        ) {
             val tabWidth = maxWidth / tabs.size
             val indicatorOffset by animateDpAsState(
                 targetValue = tabWidth * selectedTabIndex,
@@ -570,6 +576,7 @@ private fun LocalMediaPermissionState(onGrant: () -> Unit) {
             onClick = onGrant,
             shape = RoundedCornerShape(12.dp),
             modifier = Modifier
+                .widthIn(max = 320.dp)
                 .fillMaxWidth(0.6f)
                 .height(48.dp),
             colors = ButtonDefaults.filledTonalButtonColors(

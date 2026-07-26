@@ -16,6 +16,8 @@ import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -32,6 +34,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -61,12 +64,18 @@ import androidx.core.graphics.drawable.toBitmap
 import kotlinx.coroutines.isActive
 
 import io.github.aedev.flow.R
+import io.github.aedev.flow.data.lyrics.LyricsEntry
 import io.github.aedev.flow.data.local.MusicPlayerBackgroundStyle
 import io.github.aedev.flow.data.local.PlayerPreferences
 import io.github.aedev.flow.player.EnhancedMusicPlayerManager
 import io.github.aedev.flow.player.SleepTimerManager
 import io.github.aedev.flow.ui.screens.music.player.*
+import io.github.aedev.flow.ui.screens.music.components.TrackListItem
 import io.github.aedev.flow.ui.components.MusicQuickActionsSheet
+import io.github.aedev.flow.ui.components.ReorderHandle
+import io.github.aedev.flow.ui.FlowWindowWidthSizeClass
+import io.github.aedev.flow.ui.flowWindowWidthSizeClass
+import io.github.aedev.flow.utils.ThumbnailUrlResolver
 import androidx.compose.foundation.clickable
 
 private val PlayerHorizontalPadding = 28.dp
@@ -92,11 +101,17 @@ fun EnhancedMusicPlayerScreen(
     )
     val hideMusicPlayerArtwork by playerPreferences.hideMusicPlayerArtwork.collectAsState(initial = false)
     
-    val isVideoMode = false 
+    val activeTrack = uiState.currentTrack ?: track
+    val isVideoMode = activeTrack.isVideoSong
+    val artworkUrl = if (isVideoMode) {
+        ThumbnailUrlResolver.buildHighQualityYoutubeThumbnail(activeTrack.videoId)
+    } else {
+        activeTrack.highResThumbnailUrl
+    }
     var sheetColor by remember { mutableStateOf<Color?>(null) }
     var sheetAccentColor by remember { mutableStateOf<Color?>(null) }
     
-    val thumbnailUrl = uiState.currentTrack?.highResThumbnailUrl ?: track.highResThumbnailUrl
+    val thumbnailUrl = artworkUrl
     LaunchedEffect(thumbnailUrl) {
         if (thumbnailUrl.isNotEmpty()) {
             val request = ImageRequest.Builder(context)
@@ -161,6 +176,7 @@ fun EnhancedMusicPlayerScreen(
     // ── Unified Sheet State ──────────────────────────────────────────────
     var showQueueSheet by remember { mutableStateOf(false) }
     var showInlineLyrics by remember { mutableStateOf(false) }
+    var tabletPanelTab by remember { mutableStateOf(MusicPlayerSidePanelTab.UP_NEXT) }
     
     // ── Dialogs & Sheets ─────────────────────────────────────────────────
     if (uiState.showCreatePlaylistDialog) {
@@ -255,6 +271,8 @@ fun EnhancedMusicPlayerScreen(
     ) {
         val screenWidth = maxWidth
         val screenHeight = maxHeight
+        val isTabletLandscape = flowWindowWidthSizeClass(screenWidth) != FlowWindowWidthSizeClass.Compact &&
+            screenWidth > screenHeight
         val navBarPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         val statusBarPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
         val navBarPx = with(density) { navBarPadding.toPx() }
@@ -345,21 +363,24 @@ fun EnhancedMusicPlayerScreen(
         }
 
         PlayerBackground(
-            thumbnailUrl = uiState.currentTrack?.highResThumbnailUrl ?: track.highResThumbnailUrl,
+            thumbnailUrl = thumbnailUrl,
             style = backgroundStyle,
             paletteBaseColor = animatedSheetColor,
-            paletteAccentColor = animatedAccentColor
+            paletteAccentColor = animatedAccentColor,
+            solidBlack = isVideoMode
         )
 
         // ══════════════════════════════════════════════════════════
         //  MAIN PLAYER CONTENT
         // ══════════════════════════════════════════════════════════
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer { alpha = mainAlpha }
-        ) {
+        Row(modifier = Modifier.fillMaxSize()) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier
+                    .then(if (isTabletLandscape) Modifier.weight(0.5f) else Modifier.weight(1f))
+                    .fillMaxHeight()
+                    .graphicsLayer { alpha = mainAlpha }
+            ) {
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
@@ -419,34 +440,56 @@ fun EnhancedMusicPlayerScreen(
                                     )
                                 }
                         ) {
-                            PlayerTopBar(
-                                playingFrom = uiState.playingFrom,
-                                onBackClick = onBackClick,
-                                onSleepTimerClick = onSleepTimerClick,
-                                onMoreOptionsClick = { showMoreOptions = true },
-                                modifier = Modifier.statusBarsPadding(),
-                                activeColor = animatedAccentColor,
-                                showSleepTimerAction = false
-                            )
+                            if (isTabletLandscape) {
+                                WideMusicPlayerTopBar(
+                                    isVideoMode = isVideoMode,
+                                    onBackClick = onBackClick,
+                                    onModeSelected = viewModel::switchMode,
+                                    onMoreOptionsClick = { showMoreOptions = true },
+                                    modifier = Modifier.statusBarsPadding()
+                                )
+                            } else {
+                                PlayerTopBar(
+                                    playingFrom = uiState.playingFrom,
+                                    onBackClick = onBackClick,
+                                    onSleepTimerClick = onSleepTimerClick,
+                                    onMoreOptionsClick = { showMoreOptions = true },
+                                    modifier = Modifier.statusBarsPadding(),
+                                    activeColor = animatedAccentColor,
+                                    showSleepTimerAction = false
+                                )
+                            }
                             Spacer(modifier = Modifier.weight(1f))
                         Box(
-                            modifier = Modifier
-                                .padding(horizontal = PlayerHorizontalPadding)
-                                .size(artworkSize)
+                            modifier = if (isVideoMode) {
+                                Modifier
+                                    .fillMaxWidth()
+                                    .aspectRatio(16f / 9f)
+                            } else {
+                                Modifier
+                                    .sizeIn(
+                                        maxWidth = artworkSize,
+                                        maxHeight = artworkSize
+                                    )
+                                    .aspectRatio(
+                                        ratio = 1f,
+                                        matchHeightConstraintsFirst = true
+                                    )
+                            }
                                 .graphicsLayer {
                                     scaleX = artworkScale
                                     scaleY = artworkScale
                                 }
                                 .shadow(
                                     elevation = if (uiState.isPlaying) 32.dp else 12.dp,
-                                    shape = RoundedCornerShape(8.dp),
+                                    shape = if (isVideoMode) androidx.compose.ui.graphics.RectangleShape else RoundedCornerShape(8.dp),
                                     ambientColor = Color.Black.copy(alpha = 0.5f),
                                     spotColor = Color.Black.copy(alpha = 0.6f)
                                 )
-                                .clip(RoundedCornerShape(8.dp))
+                                .clip(if (isVideoMode) androidx.compose.ui.graphics.RectangleShape else RoundedCornerShape(8.dp))
                         ) {
                             PlayerArtwork(
-                                thumbnailUrl = (uiState.currentTrack?.highResThumbnailUrl ?: track.highResThumbnailUrl),
+                                thumbnailUrl = artworkUrl,
                                 isVideoMode = isVideoMode,
                                 isLoading = uiState.isLoading,
                                 hideArtwork = hideMusicPlayerArtwork,
@@ -479,7 +522,12 @@ fun EnhancedMusicPlayerScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 12.dp)
+                        .clipToBounds()
+                ) {
                     AnimatedContent(
                         targetState = uiState.currentTrack?.title ?: track.title,
                         transitionSpec = { fadeIn() togetherWith fadeOut() },
@@ -568,28 +616,63 @@ fun EnhancedMusicPlayerScreen(
             Spacer(modifier = Modifier.height(22.dp))
 
             PlayerSecondaryActions(
-                lyricsActive = showInlineLyrics,
+                lyricsActive = showInlineLyrics ||
+                    (isTabletLandscape && tabletPanelTab == MusicPlayerSidePanelTab.LYRICS),
                 shuffleEnabled = uiState.shuffleEnabled,
                 repeatMode = uiState.repeatMode,
                 sleepTimerActive = SleepTimerManager.isActive,
                 accentColor = animatedAccentColor,
                 onLyricsClick = {
                     uiState.currentTrack?.let { viewModel.ensureLyricsLoaded(it) }
-                    showInlineLyrics = !showInlineLyrics
+                    if (isTabletLandscape) {
+                        tabletPanelTab = MusicPlayerSidePanelTab.LYRICS
+                    } else {
+                        showInlineLyrics = !showInlineLyrics
+                    }
                 },
                 onShuffleClick = { viewModel.toggleShuffle() },
                 onRepeatClick = { viewModel.toggleRepeat() },
                 onQueueClick = {
-                    if (isPlayerSheetExpanded) {
+                    if (isTabletLandscape) {
+                        tabletPanelTab = MusicPlayerSidePanelTab.UP_NEXT
+                    } else if (isPlayerSheetExpanded) {
                         showQueueSheet = true
                         animateQueueSheet(queueExpandedY)
                     }
                 },
                 onSleepTimerClick = onSleepTimerClick,
+                showLyricsAction = !isTabletLandscape,
+                showQueueAction = !isTabletLandscape,
                 modifier = Modifier.padding(horizontal = PlayerHorizontalPadding)
             )
 
             Spacer(modifier = Modifier.height(navBarPadding + 20.dp))
+            }
+
+            if (isTabletLandscape) {
+                MusicPlayerTabletSidePanel(
+                    modifier = Modifier
+                        .weight(0.5f)
+                        .fillMaxHeight(),
+                    selectedTab = tabletPanelTab,
+                    onTabSelected = { tabletPanelTab = it },
+                    queue = uiState.queue,
+                    currentQueueIndex = uiState.currentQueueIndex,
+                    currentTrack = uiState.currentTrack ?: track,
+                    currentTrackId = uiState.currentTrack?.videoId ?: track.videoId,
+                    playingFrom = uiState.playingFrom,
+                    lyrics = uiState.lyrics,
+                    syncedLyrics = uiState.syncedLyrics,
+                    currentPosition = uiState.currentPosition,
+                    isLyricsLoading = uiState.isLyricsLoading,
+                    onSeekTo = { viewModel.seekTo(it) },
+                    relatedTracks = uiState.relatedContent.ifEmpty { uiState.autoplaySuggestions },
+                    isRelatedLoading = uiState.isRelatedLoading,
+                    downloadedTrackIds = uiState.downloadedTrackIds,
+                    onQueueTrackClick = { viewModel.playFromQueue(it) },
+                    onRelatedTrackClick = { viewModel.loadAndPlayTrack(it) }
+                )
+            }
         }
 
         if (queueFraction > 0.3f) {
@@ -766,5 +849,189 @@ fun EnhancedMusicPlayerScreen(
             direction = skipDirection,
             onAnimationComplete = { skipDirection = null }
         )
+    }
+}
+
+private enum class MusicPlayerSidePanelTab {
+    UP_NEXT,
+    LYRICS,
+    RELATED
+}
+
+@Composable
+private fun MusicPlayerTabletSidePanel(
+    selectedTab: MusicPlayerSidePanelTab,
+    onTabSelected: (MusicPlayerSidePanelTab) -> Unit,
+    queue: List<MusicTrack>,
+    currentQueueIndex: Int,
+    currentTrack: MusicTrack,
+    currentTrackId: String,
+    playingFrom: String,
+    lyrics: String?,
+    syncedLyrics: List<LyricsEntry>,
+    currentPosition: Long,
+    isLyricsLoading: Boolean,
+    onSeekTo: (Long) -> Unit,
+    relatedTracks: List<MusicTrack>,
+    isRelatedLoading: Boolean,
+    downloadedTrackIds: Set<String>,
+    onQueueTrackClick: (Int) -> Unit,
+    onRelatedTrackClick: (MusicTrack) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier,
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 2.dp
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            val tabs = listOf(
+                MusicPlayerSidePanelTab.UP_NEXT to stringResource(R.string.up_next),
+                MusicPlayerSidePanelTab.LYRICS to stringResource(R.string.lyrics),
+                MusicPlayerSidePanelTab.RELATED to stringResource(R.string.related)
+            )
+            val selectedTabIndex = tabs.indexOfFirst { it.first == selectedTab }.coerceAtLeast(0)
+
+            TabRow(
+                selectedTabIndex = selectedTabIndex,
+                containerColor = Color.Transparent,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+                divider = {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                }
+            ) {
+                tabs.forEachIndexed { index, (tab, label) ->
+                    Tab(
+                        selected = selectedTabIndex == index,
+                        onClick = { onTabSelected(tab) },
+                        text = {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelLarge,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    )
+                }
+            }
+
+            Box(modifier = Modifier.weight(1f)) {
+                when (selectedTab) {
+                    MusicPlayerSidePanelTab.UP_NEXT -> {
+                        MusicPlayerUpNextPanel(
+                            queue = queue,
+                            currentQueueIndex = currentQueueIndex,
+                            currentTrack = currentTrack,
+                            currentTrackId = currentTrackId,
+                            playingFrom = playingFrom,
+                            downloadedTrackIds = downloadedTrackIds,
+                            onQueueTrackClick = onQueueTrackClick
+                        )
+                    }
+
+                    MusicPlayerSidePanelTab.LYRICS -> {
+                        LyricsContent(
+                            lyrics = lyrics,
+                            syncedLyrics = syncedLyrics,
+                            currentPosition = currentPosition,
+                            isLoading = isLyricsLoading,
+                            onSeekTo = onSeekTo
+                        )
+                    }
+
+                    MusicPlayerSidePanelTab.RELATED -> {
+                        RelatedContent(
+                            relatedTracks = relatedTracks.distinctBy { it.videoId },
+                            isLoading = isRelatedLoading,
+                            onTrackClick = onRelatedTrackClick
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MusicPlayerUpNextPanel(
+    queue: List<MusicTrack>,
+    currentQueueIndex: Int,
+    currentTrack: MusicTrack,
+    currentTrackId: String,
+    playingFrom: String,
+    downloadedTrackIds: Set<String>,
+    onQueueTrackClick: (Int) -> Unit
+) {
+    val currentIndex = currentQueueIndex.takeIf { it in queue.indices }
+    val upcomingTracks = remember(queue, currentIndex) {
+        queue.drop((currentIndex?.plus(1) ?: 0).coerceIn(0, queue.size))
+            .distinctBy { it.videoId }
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp)
+        ) {
+            Text(
+                text = stringResource(R.string.playing_from),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                text = playingFrom.ifBlank { stringResource(R.string.unknown_source) },
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(vertical = 8.dp)
+        ) {
+            item(key = "current-$currentTrackId") {
+                TrackListItem(
+                    track = currentTrack,
+                    isPlaying = true,
+                    isDownloaded = downloadedTrackIds.contains(currentTrack.videoId),
+                    showMenu = false,
+                    onClick = { currentIndex?.let(onQueueTrackClick) },
+                    trailingContent = {
+                        ReorderHandle()
+                    }
+                )
+            }
+
+            itemsIndexed(
+                items = upcomingTracks,
+                key = { index, track -> "up-next-${track.videoId}-$index" }
+            ) { _, track ->
+                val queueIndex = queue.indexOfFirst { it.videoId == track.videoId }
+                TrackListItem(
+                    track = track,
+                    isDownloaded = downloadedTrackIds.contains(track.videoId),
+                    showMenu = false,
+                    onClick = { if (queueIndex >= 0) onQueueTrackClick(queueIndex) },
+                    trailingContent = {
+                        ReorderHandle()
+                    }
+                )
+            }
+
+            if (upcomingTracks.isEmpty()) {
+                item(key = "end-of-queue") {
+                    Text(
+                        text = stringResource(R.string.end_of_queue),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 24.dp)
+                    )
+                }
+            }
+        }
     }
 }

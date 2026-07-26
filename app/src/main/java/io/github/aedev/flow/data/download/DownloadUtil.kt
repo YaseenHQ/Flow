@@ -157,7 +157,7 @@ class DownloadUtil @Inject constructor(
             .setUpstreamDataSourceFactory(playerCacheFactory)
 
         return ResolvingDataSource.Factory(cachedDataSourceFactory) { dataSpec ->
-            if (dataSpec.uri.scheme in setOf("file", "content", "android.resource")) {
+            if (dataSpec.uri.scheme in setOf("file", "content", "android.resource", "http", "https")) {
                 return@Factory dataSpec
             }
 

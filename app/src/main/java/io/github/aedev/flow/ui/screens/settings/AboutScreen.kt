@@ -91,8 +91,7 @@ private val IconReddit: ImageVector by lazy {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AboutScreen(
-    onNavigateBack: () -> Unit,
-    onNavigateToDonations: () -> Unit
+    onNavigateBack: () -> Unit
 ) {
     val context = LocalContext.current
     var showLicenseDialog by remember { mutableStateOf(false) }
@@ -178,14 +177,6 @@ fun AboutScreen(
                 )
             }
             item { AboutRowDivider() }
-            item {
-                AboutRow(
-                    icon = Icons.Outlined.VolunteerActivism,
-                    title = stringResource(R.string.donate_item_title),
-                    subtitle = stringResource(R.string.support_dev_subtitle),
-                    onClick = onNavigateToDonations
-                )
-            }
             item { HorizontalDivider(modifier = Modifier.padding(top = 8.dp)) }
 
             item { AboutSectionLabel(stringResource(R.string.section_contact)) }
@@ -203,7 +194,7 @@ fun AboutScreen(
                     iconPainter = painterResource(id = R.drawable.ic_github),
                     title = stringResource(R.string.github_label),
                     subtitle = stringResource(R.string.github_subtitle),
-                    onClick = { openUrl(context, "https://github.com/A-EDev/flow") }
+                    onClick = { openUrl(context, "https://github.com/YaseenHQ/Flow") }
                 )
             }
             item { AboutRowDivider() }
@@ -220,8 +211,8 @@ fun AboutScreen(
                 AboutRow(
                     icon = Icons.Outlined.Person,
                     title = stringResource(R.string.about_creator),
-                    subtitle = "A-EDev",
-                    onClick = { openUrl(context, "https://github.com/A-EDev") }
+                    subtitle = stringResource(R.string.flow_plus_maintainer),
+                    onClick = { openUrl(context, "https://github.com/YaseenHQ") }
                 )
             }
             item { HorizontalDivider(modifier = Modifier.padding(top = 8.dp)) }

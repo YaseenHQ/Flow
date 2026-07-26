@@ -33,4 +33,12 @@ pipepipe
 graphify-out/
 .claude/
 claude.md
+AGENTS.md
 Flow-desktop/
+
+# Reverse-engineering reference APKs — NEVER COMMIT (large, third-party binaries)
+References/
+*.apk
+*.apkm
+*.xapk
+*.apks

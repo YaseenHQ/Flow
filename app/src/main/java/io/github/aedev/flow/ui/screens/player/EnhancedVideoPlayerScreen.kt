@@ -10,8 +10,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -29,6 +31,8 @@ import io.github.aedev.flow.ui.screens.player.state.rememberPlayerScreenState
 import io.github.aedev.flow.player.EnhancedPlayerManager
 import io.github.aedev.flow.player.GlobalPlayerState
 import io.github.aedev.flow.ui.components.PlaylistQueueDock
+import io.github.aedev.flow.ui.FlowWindowWidthSizeClass
+import io.github.aedev.flow.ui.flowWindowWidthSizeClass
 
 /**
  * EnhancedVideoPlayerScreen - Simplified version for DraggablePlayerLayout
@@ -45,11 +49,12 @@ fun EnhancedVideoPlayerScreen(
     alpha: () -> Float,
     videoPlayerHeight: androidx.compose.ui.unit.Dp = 0.dp,
     screenState: PlayerScreenState, // Shared screenState from FlowApp
+    isFoldableWindow: Boolean = false,
     onVideoClick: (Video) -> Unit,
     onChannelClick: (String) -> Unit
 ) {
     val context = LocalContext.current
-    val config = androidx.compose.ui.platform.LocalConfiguration.current
+    val config = LocalConfiguration.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     
@@ -72,14 +77,15 @@ fun EnhancedVideoPlayerScreen(
         .background(MaterialTheme.colorScheme.background)
     ) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val windowWidthSizeClass = flowWindowWidthSizeClass(maxWidth)
             val isTablet = config.smallestScreenWidthDp >= 600
-            val isLandscape = config.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+            val isLandscape = maxWidth > maxHeight
             
-            val isWideLayout = isTablet && isLandscape && !screenState.isFullscreen && !isInPipMode
-            val isTabletPortrait = isTablet && !isLandscape && !screenState.isFullscreen && !isInPipMode
+            val isWideLayout = (isTablet || isFoldableWindow) && isLandscape && !screenState.isFullscreen && !isInPipMode
+            val isTabletPortrait = (isTablet || isFoldableWindow) && !isLandscape && !screenState.isFullscreen && !isInPipMode
 
             if (isWideLayout) {
-                val descriptionWeight = if (maxWidth < 840.dp) 0.55f else 0.65f
+                val descriptionWeight = if (windowWidthSizeClass == FlowWindowWidthSizeClass.Medium) 0.55f else 0.65f
                 val relatedWeight = 1f - descriptionWeight
 
                 // Tablet/Foldable Layout
@@ -88,25 +94,31 @@ fun EnhancedVideoPlayerScreen(
                         Modifier
                             .weight(descriptionWeight)
                             .fillMaxHeight()
-                            .verticalScroll(rememberScrollState())
+                            // Keep the watch content in its own viewport below the player.
+                            // This matches the tablet watch layout and prevents scrolled
+                            // comments/details from disappearing behind the fixed video surface.
+                            .padding(top = videoPlayerHeight, bottom = 80.dp)
                     ) {
-                        if (videoPlayerHeight > 0.dp) {
-                            Spacer(Modifier.height(videoPlayerHeight))
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clipToBounds()
+                                .verticalScroll(rememberScrollState())
+                        ) {
+                            VideoInfoContent(
+                                video = video,
+                                uiState = uiState,
+                                viewModel = viewModel,
+                                screenState = screenState,
+                                comments = comments,
+                                commentsEnabled = commentsEnabled,
+                                showCommentsPreview = showCommentsPreview,
+                                context = context,
+                                scope = scope,
+                                snackbarHostState = snackbarHostState,
+                                onChannelClick = onChannelClick
+                            )
                         }
-                        
-                        VideoInfoContent(
-                            video = video,
-                            uiState = uiState,
-                            viewModel = viewModel,
-                            screenState = screenState,
-                            comments = comments,
-                            commentsEnabled = commentsEnabled,
-                            showCommentsPreview = showCommentsPreview,
-                            context = context,
-                            scope = scope,
-                            snackbarHostState = snackbarHostState,
-                            onChannelClick = onChannelClick
-                        )
                     }
                     if (uiState.isLiveChatAvailable && screenState.showLiveChatPanel) {
                         Column(Modifier.weight(relatedWeight).fillMaxHeight()) {
@@ -184,7 +196,7 @@ fun EnhancedVideoPlayerScreen(
                                 if (isTabletPortrait) {
                                     relatedVideosGridContent(
                                         relatedVideos = uiState.relatedVideos,
-                                        columns = 2,
+                                        columns = if (windowWidthSizeClass == FlowWindowWidthSizeClass.Expanded) 3 else 2,
                                         onVideoClick = onVideoClick,
                                         onChannelClick = onChannelClick,
                                         cardStyle = relatedCardStyle

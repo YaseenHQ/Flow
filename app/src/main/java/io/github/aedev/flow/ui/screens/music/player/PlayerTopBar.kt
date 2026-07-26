@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.Cast
 import androidx.compose.material.icons.outlined.Bedtime
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material3.*
@@ -31,7 +32,8 @@ fun PlayerTopBar(
     modifier: Modifier = Modifier,
     contentColor: Color = Color.White,
     activeColor: Color = MaterialTheme.colorScheme.primary,
-    showSleepTimerAction: Boolean = true
+    showSleepTimerAction: Boolean = true,
+    showPlayingFrom: Boolean = true
 ) {
     CenterAlignedTopAppBar(
         title = {
@@ -46,14 +48,16 @@ fun PlayerTopBar(
                     letterSpacing = 1.sp,
                     color = contentColor.copy(alpha = 0.9f)
                 )
-                Text(
-                    text = playingFrom,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = contentColor.copy(alpha = 0.7f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center
-                )
+                if (showPlayingFrom) {
+                    Text(
+                        text = playingFrom,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = contentColor.copy(alpha = 0.7f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center
+                    )
+                }
             }
         },
         navigationIcon = {
@@ -91,4 +95,94 @@ fun PlayerTopBar(
         modifier = modifier,
         windowInsets = WindowInsets(0, 0, 0, 0)
     )
+}
+
+@Composable
+fun WideMusicPlayerTopBar(
+    isVideoMode: Boolean,
+    onBackClick: () -> Unit,
+    onModeSelected: (Boolean) -> Unit,
+    onMoreOptionsClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(72.dp)
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        IconButton(onClick = onBackClick) {
+            Icon(
+                imageVector = Icons.Filled.KeyboardArrowDown,
+                contentDescription = stringResource(R.string.close),
+                modifier = Modifier.size(30.dp),
+                tint = MaterialTheme.colorScheme.onSurface
+            )
+        }
+
+        Spacer(modifier = Modifier.weight(1f))
+
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
+        ) {
+            Row(
+                modifier = Modifier.padding(3.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                WideMusicModeLabel(
+                    label = stringResource(R.string.song),
+                    selected = !isVideoMode,
+                    onClick = { onModeSelected(false) }
+                )
+                WideMusicModeLabel(
+                    label = stringResource(R.string.video),
+                    selected = isVideoMode,
+                    onClick = { onModeSelected(true) }
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.weight(1f))
+
+        IconButton(onClick = {}) {
+            Icon(
+                imageVector = Icons.Outlined.Cast,
+                contentDescription = stringResource(R.string.cast_to_tv),
+                tint = MaterialTheme.colorScheme.onSurface
+            )
+        }
+        IconButton(onClick = onMoreOptionsClick) {
+            Icon(
+                imageVector = Icons.Outlined.MoreVert,
+                contentDescription = stringResource(R.string.more_options),
+                tint = MaterialTheme.colorScheme.onSurface
+            )
+        }
+    }
+}
+
+@Composable
+private fun WideMusicModeLabel(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = if (selected) {
+            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.16f)
+        } else {
+            androidx.compose.ui.graphics.Color.Transparent
+        },
+        modifier = Modifier.clickable(onClick = onClick)
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (selected) 1f else 0.56f),
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
+        )
+    }
 }

@@ -1,5 +1,6 @@
 package io.github.aedev.flow.data.local
 
+import androidx.room.withTransaction
 import io.github.aedev.flow.data.local.dao.PlaylistDao
 import io.github.aedev.flow.data.local.dao.PlaylistWithCount
 import io.github.aedev.flow.data.local.dao.VideoDao
@@ -7,22 +8,28 @@ import io.github.aedev.flow.data.local.entity.PlaylistEntity
 import io.github.aedev.flow.data.local.entity.PlaylistVideoCrossRef
 import io.github.aedev.flow.data.local.entity.VideoEntity
 import io.github.aedev.flow.data.model.Video
+import io.github.aedev.flow.data.model.normalizePlaylistVideos
 import io.github.aedev.flow.ui.screens.playlists.PlaylistInfo
 import io.github.aedev.flow.utils.parseRelativeToTimestamp
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import javax.inject.Inject
 import javax.inject.Singleton
 
 @Singleton
 class PlaylistRepository @Inject constructor(
     private val playlistDao: PlaylistDao,
-    private val videoDao: VideoDao
+    private val videoDao: VideoDao,
+    private val database: AppDatabase
 ) {
     constructor(context: android.content.Context) : this(
         AppDatabase.getDatabase(context).playlistDao(),
-        AppDatabase.getDatabase(context).videoDao()
+        AppDatabase.getDatabase(context).videoDao(),
+        AppDatabase.getDatabase(context)
     )
     // Watch Later Logic (using a special hardcoded playlist ID "watch_later")
     companion object {
@@ -58,37 +65,37 @@ class PlaylistRepository @Inject constructor(
 
     // Saved Shorts Logic
     suspend fun addToSavedShorts(video: Video) {
-        // Ensure saved shorts playlist exists
-        val savedShorts = playlistDao.getPlaylist(SAVED_SHORTS_ID)
-        if (savedShorts == null) {
-            playlistDao.insertPlaylist(
-                PlaylistEntity(
-                    id = SAVED_SHORTS_ID,
-                    name = "Saved Shorts",
-                    description = "Your saved shorts",
-                    thumbnailUrl = "",
-                    isPrivate = true,
-                    createdAt = System.currentTimeMillis()
+        database.withTransaction {
+            // Ensure saved shorts playlist exists
+            val savedShorts = playlistDao.getPlaylist(SAVED_SHORTS_ID)
+            if (savedShorts == null) {
+                playlistDao.insertPlaylist(
+                    PlaylistEntity(
+                        id = SAVED_SHORTS_ID,
+                        name = "Saved Shorts",
+                        description = "Your saved shorts",
+                        thumbnailUrl = "",
+                        isPrivate = true,
+                        createdAt = System.currentTimeMillis()
+                    )
+                )
+            }
+
+            // Save video and relationship together so the playlist never exposes a dangling row.
+            updateVideoMetadata(video)
+            val position = System.currentTimeMillis()
+            playlistDao.insertPlaylistVideoCrossRef(
+                PlaylistVideoCrossRef(
+                    playlistId = SAVED_SHORTS_ID,
+                    videoId = video.id,
+                    position = -position
                 )
             )
         }
-        
-        // Save video
-        updateVideoMetadata(video)
-        
-        // Add relationship
-        val position = System.currentTimeMillis()
-        playlistDao.insertPlaylistVideoCrossRef(
-            PlaylistVideoCrossRef(
-                playlistId = SAVED_SHORTS_ID,
-                videoId = video.id,
-                position = -position
-            )
-        )
     }
 
     suspend fun removeFromSavedShorts(videoId: String) {
-        playlistDao.removeVideoFromPlaylist(SAVED_SHORTS_ID, videoId)
+        removeVideoFromPlaylist(SAVED_SHORTS_ID, videoId)
     }
 
     fun getSavedShortsFlow(): Flow<List<Video>> = 
@@ -107,35 +114,35 @@ class PlaylistRepository @Inject constructor(
     suspend fun addToWatchLater(video: Video) {
         try {
             android.util.Log.d("PlaylistRepository", "Adding video to Watch Later: ${video.id}")
-            val watchLater = playlistDao.getPlaylist(WATCH_LATER_ID)
-            if (watchLater == null) {
-                android.util.Log.d("PlaylistRepository", "Creating Watch Later playlist")
-                playlistDao.insertPlaylist(
-                    PlaylistEntity(
-                        id = WATCH_LATER_ID,
-                        name = "Watch Later",
-                        description = "Your watch later list",
-                        thumbnailUrl = "",
-                        isPrivate = true,
-                        createdAt = System.currentTimeMillis()
+            database.withTransaction {
+                val watchLater = playlistDao.getPlaylist(WATCH_LATER_ID)
+                if (watchLater == null) {
+                    android.util.Log.d("PlaylistRepository", "Creating Watch Later playlist")
+                    playlistDao.insertPlaylist(
+                        PlaylistEntity(
+                            id = WATCH_LATER_ID,
+                            name = "Watch Later",
+                            description = "Your watch later list",
+                            thumbnailUrl = "",
+                            isPrivate = true,
+                            createdAt = System.currentTimeMillis()
+                        )
+                    )
+                }
+
+                // Save video and relationship together so concurrent consumers see one state.
+                android.util.Log.d("PlaylistRepository", "Inserting video metadata")
+                updateVideoMetadata(video)
+                val position = System.currentTimeMillis()
+                android.util.Log.d("PlaylistRepository", "Inserting cross-ref")
+                playlistDao.insertPlaylistVideoCrossRef(
+                    PlaylistVideoCrossRef(
+                        playlistId = WATCH_LATER_ID,
+                        videoId = video.id,
+                        position = -position
                     )
                 )
             }
-            
-            // Save video
-            android.util.Log.d("PlaylistRepository", "Inserting video metadata")
-            updateVideoMetadata(video)
-            
-            // Add relationship
-            val position = System.currentTimeMillis()
-            android.util.Log.d("PlaylistRepository", "Inserting cross-ref")
-            playlistDao.insertPlaylistVideoCrossRef(
-                PlaylistVideoCrossRef(
-                    playlistId = WATCH_LATER_ID,
-                    videoId = video.id,
-                    position = -position
-                )
-            )
             android.util.Log.d("PlaylistRepository", "Successfully added to Watch Later")
         } catch (e: Exception) {
             android.util.Log.e("PlaylistRepository", "Failed to add to Watch Later", e)
@@ -144,17 +151,19 @@ class PlaylistRepository @Inject constructor(
     }
 
     suspend fun removeFromWatchLater(videoId: String) {
-        playlistDao.removeVideoFromPlaylist(WATCH_LATER_ID, videoId)
+        removeVideoFromPlaylist(WATCH_LATER_ID, videoId)
     }
     
     suspend fun clearWatchLater() {
-        playlistDao.deletePlaylist(WATCH_LATER_ID)
+        database.withTransaction {
+            playlistDao.deletePlaylist(WATCH_LATER_ID)
+        }
     }
 
     fun getWatchLaterVideosFlow(): Flow<List<Video>> = 
         playlistDao.getVideosForPlaylist(WATCH_LATER_ID).map { entities ->
             entities.map { it.toDomain() }
-        }
+        }.distinctUntilChanged().flowOn(Dispatchers.Default)
 
     fun getVideoOnlyWatchLaterFlow(): Flow<List<Video>> = 
         getWatchLaterVideosFlow().map { list -> list.filter { !it.isMusic } }
@@ -217,6 +226,34 @@ class PlaylistRepository @Inject constructor(
         playlistDao.insertPlaylist(entity)
     }
 
+    suspend fun saveExternalVideoPlaylistWithVideos(
+        id: String,
+        name: String,
+        description: String,
+        thumbnailUrl: String,
+        videos: List<Video>
+    ) {
+        val normalizedVideos = videos.normalizePlaylistVideos()
+        database.withTransaction {
+            playlistDao.insertPlaylist(
+                PlaylistEntity(
+                    id = id,
+                    name = name,
+                    description = description,
+                    thumbnailUrl = thumbnailUrl,
+                    isPrivate = false,
+                    createdAt = System.currentTimeMillis(),
+                    isMusic = false,
+                    isUserCreated = false
+                )
+            )
+            normalizedVideos.forEachIndexed { index, video ->
+                insertVideoIntoPlaylist(id, video, index.toLong())
+            }
+            updatePlaylistThumbnailFromFirstVideo(id)
+        }
+    }
+
     suspend fun saveExternalMusicPlaylist(id: String, name: String, description: String, thumbnailUrl: String) {
         val entity = PlaylistEntity(
             id = id,
@@ -253,21 +290,10 @@ class PlaylistRepository @Inject constructor(
     suspend fun addVideoToPlaylist(playlistId: String, video: Video) {
         try {
             android.util.Log.d("PlaylistRepository", "Adding video ${video.id} to playlist $playlistId")
-            // Save video first
-            updateVideoMetadata(video)
-            
-            // Add relation
-            val position = -System.currentTimeMillis()
-            playlistDao.insertPlaylistVideoCrossRef(
-                PlaylistVideoCrossRef(
-                    playlistId = playlistId,
-                    videoId = video.id,
-                    position = position
-                )
-            )
-
-            val newThumb = playlistDao.getFirstVideoThumbnail(playlistId) ?: video.thumbnailUrl
-            playlistDao.updatePlaylistThumbnail(playlistId, newThumb)
+            database.withTransaction {
+                insertVideoIntoPlaylist(playlistId, video, -System.currentTimeMillis())
+                updatePlaylistThumbnailFromFirstVideo(playlistId, video.thumbnailUrl)
+            }
             android.util.Log.d("PlaylistRepository", "Successfully added to playlist $playlistId")
         } catch (e: Exception) {
             android.util.Log.e("PlaylistRepository", "Failed to add to playlist $playlistId", e)
@@ -276,25 +302,95 @@ class PlaylistRepository @Inject constructor(
     }
 
     suspend fun addVideosToPlaylist(targetPlaylistId: String, videos: List<Video>) {
-        videos.forEach { video -> addVideoToPlaylist(targetPlaylistId, video) }
+        val normalizedVideos = videos.normalizePlaylistVideos()
+        if (normalizedVideos.isEmpty()) return
+
+        database.withTransaction {
+            // Keep merged items ahead of the existing list while preserving their source order.
+            val basePosition = System.currentTimeMillis()
+            normalizedVideos.forEachIndexed { index, video ->
+                insertVideoIntoPlaylist(
+                    playlistId = targetPlaylistId,
+                    video = video,
+                    position = -(basePosition - index.toLong())
+                )
+            }
+            updatePlaylistThumbnailFromFirstVideo(targetPlaylistId)
+        }
+    }
+
+    suspend fun replacePlaylist(
+        playlistId: String,
+        name: String,
+        description: String,
+        isPrivate: Boolean,
+        videos: List<Video>
+    ) {
+        val normalizedVideos = videos.normalizePlaylistVideos()
+        database.withTransaction {
+            playlistDao.deletePlaylist(playlistId)
+            playlistDao.insertPlaylist(
+                PlaylistEntity(
+                    id = playlistId,
+                    name = name,
+                    description = description,
+                    thumbnailUrl = "",
+                    isPrivate = isPrivate,
+                    createdAt = System.currentTimeMillis(),
+                    isMusic = false,
+                    isUserCreated = true
+                )
+            )
+            normalizedVideos.forEachIndexed { index, video ->
+                insertVideoIntoPlaylist(playlistId, video, index.toLong())
+            }
+            updatePlaylistThumbnailFromFirstVideo(playlistId)
+        }
+    }
+
+    private suspend fun insertVideoIntoPlaylist(
+        playlistId: String,
+        video: Video,
+        position: Long
+    ) {
+        updateVideoMetadata(video)
+        playlistDao.insertPlaylistVideoCrossRef(
+            PlaylistVideoCrossRef(
+                playlistId = playlistId,
+                videoId = video.id,
+                position = position
+            )
+        )
+    }
+
+    private suspend fun updatePlaylistThumbnailFromFirstVideo(
+        playlistId: String,
+        fallbackThumbnailUrl: String = ""
+    ) {
+        val thumbnailUrl = playlistDao.getFirstVideoThumbnail(playlistId)
+            ?.takeIf { it.isNotBlank() }
+            ?: fallbackThumbnailUrl
+        playlistDao.updatePlaylistThumbnail(playlistId, thumbnailUrl)
     }
 
     suspend fun removeVideoFromPlaylist(playlistId: String, videoId: String) {
-        playlistDao.removeVideoFromPlaylist(playlistId, videoId)
-        val newThumb = playlistDao.getFirstVideoThumbnail(playlistId) ?: ""
-        playlistDao.updatePlaylistThumbnail(playlistId, newThumb)
+        database.withTransaction {
+            playlistDao.removeVideoFromPlaylist(playlistId, videoId)
+            updatePlaylistThumbnailFromFirstVideo(playlistId)
+        }
     }
 
     suspend fun reorderVideosInPlaylist(playlistId: String, orderedVideoIds: List<String>) {
-        orderedVideoIds.forEachIndexed { index, videoId ->
-            playlistDao.updatePlaylistVideoPosition(
-                playlistId = playlistId,
-                videoId = videoId,
-                position = index.toLong()
-            )
+        database.withTransaction {
+            orderedVideoIds.forEachIndexed { index, videoId ->
+                playlistDao.updatePlaylistVideoPosition(
+                    playlistId = playlistId,
+                    videoId = videoId,
+                    position = index.toLong()
+                )
+            }
+            updatePlaylistThumbnailFromFirstVideo(playlistId)
         }
-        val newThumb = playlistDao.getFirstVideoThumbnail(playlistId) ?: ""
-        playlistDao.updatePlaylistThumbnail(playlistId, newThumb)
     }
 
     fun getAllPlaylistsFlow(): Flow<List<PlaylistInfo>> = playlistDao.getVideoPlaylistsWithCount().map { items ->
@@ -387,7 +483,7 @@ class PlaylistRepository @Inject constructor(
     fun getPlaylistVideosFlow(playlistId: String): Flow<List<Video>> =
         playlistDao.getVideosForPlaylist(playlistId).map { entities ->
             entities.map { it.toDomain() }
-        }
+        }.distinctUntilChanged().flowOn(Dispatchers.Default)
 
     /** Like [getPlaylistVideosFlow] but each video carries when it was added to this playlist. */
     fun getPlaylistVideosWithAddedAtFlow(playlistId: String): Flow<List<Video>> =
@@ -395,7 +491,7 @@ class PlaylistRepository @Inject constructor(
             // addedAt <= 0 means "unknown" (legacy rows reordered before the addedAt column
             // existed) — surface null so the UI falls back instead of showing an epoch date.
             rows.map { it.video.toDomain().copy(addedAtInPlaylist = it.addedAt.takeIf { ts -> ts > 0L }) }
-        }
+        }.distinctUntilChanged().flowOn(Dispatchers.Default)
 
     /**
      * Reconciles a saved (not-owned) playlist's local copy with a fresh remote fetch: upserts each
@@ -403,26 +499,28 @@ class PlaylistRepository @Inject constructor(
      * the creator removed. Keeps the playlist available offline while showing real, current data.
      */
     suspend fun syncSavedPlaylistVideos(playlistId: String, remoteVideos: List<Video>) {
-        if (remoteVideos.isEmpty()) return
-        val remoteIds = remoteVideos.mapTo(HashSet()) { it.id }
-        val existingIds = playlistDao.getVideosForPlaylist(playlistId).firstOrNull()
-            ?.map { it.id }?.toSet() ?: emptySet()
+        val normalizedVideos = remoteVideos.normalizePlaylistVideos()
+        if (normalizedVideos.isEmpty()) return
+        database.withTransaction {
+            val remoteIds = normalizedVideos.mapTo(HashSet()) { it.id }
+            val existingIds = playlistDao.getVideosForPlaylist(playlistId).firstOrNull()
+                ?.map { it.id }?.toSet() ?: emptySet()
 
-        remoteVideos.forEachIndexed { index, video ->
-            updateVideoMetadata(video)
-            playlistDao.insertPlaylistVideoCrossRef(
-                PlaylistVideoCrossRef(
-                    playlistId = playlistId,
-                    videoId = video.id,
-                    position = index.toLong()
+            normalizedVideos.forEachIndexed { index, video ->
+                updateVideoMetadata(video)
+                playlistDao.insertPlaylistVideoCrossRef(
+                    PlaylistVideoCrossRef(
+                        playlistId = playlistId,
+                        videoId = video.id,
+                        position = index.toLong()
+                    )
                 )
-            )
+            }
+            existingIds.filterNot { it in remoteIds }.forEach { videoId ->
+                playlistDao.removeVideoFromPlaylist(playlistId, videoId)
+            }
+            updatePlaylistThumbnailFromFirstVideo(playlistId)
         }
-        existingIds.filterNot { it in remoteIds }.forEach { videoId ->
-            playlistDao.removeVideoFromPlaylist(playlistId, videoId)
-        }
-        val newThumb = playlistDao.getFirstVideoThumbnail(playlistId) ?: ""
-        playlistDao.updatePlaylistThumbnail(playlistId, newThumb)
     }
 
     suspend fun getPlaylistInfo(playlistId: String): PlaylistInfo? {

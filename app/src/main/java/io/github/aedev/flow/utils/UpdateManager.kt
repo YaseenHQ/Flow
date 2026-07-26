@@ -23,7 +23,7 @@ object UpdateManager {
         get() = AppProxyManager.applyTo(OkHttpClient.Builder()).build()
     
     // 🔥 CHANGE THIS TO YOUR REPO: "owner/repo"
-    private const val GITHUB_REPO = "A-EDev/Flow" 
+    private const val GITHUB_REPO = "YaseenHQ/Flow"
     private const val API_URL = "https://api.github.com/repos/$GITHUB_REPO/releases/latest"
 
     suspend fun checkForUpdate(currentVersionName: String): UpdateInfo? = withContext(Dispatchers.IO) {
@@ -40,8 +40,8 @@ object UpdateManager {
             val json = JSONObject(response.body?.string() ?: "{}")
             
             // 1. Get Remote Version
-            val remoteTag = json.optString("tag_name", "").removePrefix("v").split("-").first()
-            val currentTag = currentVersionName.removePrefix("v").split("-").first()
+            val remoteTag = normalizeVersion(json.optString("tag_name", ""))
+            val currentTag = normalizeVersion(currentVersionName)
 
             // 2. Get Download URL (Prioritize APK asset, fallback to browser link)
             val assets = json.optJSONArray("assets")
@@ -79,8 +79,8 @@ object UpdateManager {
      * Both strings should already have build-type suffixes stripped (done in checkForUpdate).
      */
     private fun isNewer(remote: String, current: String): Boolean {
-        val cleanRemote = remote.split("-").first()
-        val cleanCurrent = current.split("-").first()
+        val cleanRemote = normalizeVersion(remote)
+        val cleanCurrent = normalizeVersion(current)
         val remoteParts = cleanRemote.split(".").map { it.toIntOrNull() ?: 0 }
         val currentParts = cleanCurrent.split(".").map { it.toIntOrNull() ?: 0 }
         
@@ -94,6 +94,9 @@ object UpdateManager {
         }
         return false
     }
+
+    private fun normalizeVersion(value: String): String =
+        value.removePrefix("flow-plus-").removePrefix("v").split("-").first()
 
     // Helper to open browser
     fun triggerDownload(context: Context, url: String) {

@@ -28,6 +28,7 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.util.UnstableApi
@@ -166,6 +167,7 @@ fun VideoAmbientBackground(
     frame: ImageBitmap?,
     baseColor: Color?,
     accentColor: Color?,
+    isLandscape: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val animatedBase by animateColorAsState(
@@ -179,6 +181,8 @@ fun VideoAmbientBackground(
         label = "ambientAccent"
     )
     val supportsBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val ambientIntensity = if (isLandscape) 0.82f else 1f
+    val ambientBleedScale = if (isLandscape) 1.08f else 1.12f
 
     Box(
         modifier = modifier
@@ -188,44 +192,53 @@ fun VideoAmbientBackground(
         Box(
             modifier = Modifier
                 .matchParentSize()
-                .background(animatedBase.copy(alpha = AMBIENT_BASE_ALPHA))
-        )
+                .graphicsLayer {
+                    scaleX = ambientBleedScale
+                    scaleY = ambientBleedScale
+                }
+        ) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(animatedBase.copy(alpha = AMBIENT_BASE_ALPHA * ambientIntensity))
+            )
 
-        Crossfade(
-            targetState = frame,
-            animationSpec = tween(800),
-            label = "ambientFrame",
-            modifier = Modifier.matchParentSize()
-        ) { img ->
-            if (img != null) {
-                Image(
-                    bitmap = img,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = if (supportsBlur) {
-                        Modifier
-                            .fillMaxSize()
-                            .blur(AMBIENT_BLUR_DP.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded)
-                    } else {
-                        Modifier.fillMaxSize()
-                    },
-                    alpha = AMBIENT_FRAME_ALPHA
-                )
-            } else {
-                Box(Modifier.fillMaxSize())
+            Crossfade(
+                targetState = frame,
+                animationSpec = tween(800),
+                label = "ambientFrame",
+                modifier = Modifier.matchParentSize()
+            ) { img ->
+                if (img != null) {
+                    Image(
+                        bitmap = img,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = if (supportsBlur) {
+                            Modifier
+                                .fillMaxSize()
+                                .blur(AMBIENT_BLUR_DP.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded)
+                        } else {
+                            Modifier.fillMaxSize()
+                        },
+                        alpha = AMBIENT_FRAME_ALPHA * ambientIntensity
+                    )
+                } else {
+                    Box(Modifier.fillMaxSize())
+                }
             }
+
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(animatedAccent.copy(alpha = AMBIENT_ACCENT_ALPHA * ambientIntensity))
+            )
+
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(Color.Black.copy(alpha = AMBIENT_SCRIM_ALPHA))
+            )
         }
-
-        Box(
-            modifier = Modifier
-                .matchParentSize()
-                .background(animatedAccent.copy(alpha = AMBIENT_ACCENT_ALPHA))
-        )
-
-        Box(
-            modifier = Modifier
-                .matchParentSize()
-                .background(Color.Black.copy(alpha = AMBIENT_SCRIM_ALPHA))
-        )
     }
 }

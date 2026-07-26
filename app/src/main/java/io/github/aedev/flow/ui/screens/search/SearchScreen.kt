@@ -232,6 +232,7 @@ fun SearchScreen(
     LaunchedEffect(uiState.query) {
         if (uiState.query.isNotBlank()) {
             searchHistoryRepo.saveSearchQuery(uiState.query)
+            listState.scrollToItem(0)
             gridState.scrollToItem(0)
         }
         if (!isSearchFocused && searchQuery.text != uiState.query) {
@@ -245,9 +246,6 @@ fun SearchScreen(
         }
     }
 
-    val sortByTypes = listOf(
-        SortType.RELEVANCE, SortType.RATING, SortType.VIEWS
-    )
     val selectedContentType = uiState.filters?.contentType ?: ContentType.ALL
 
     Column(
@@ -407,9 +405,14 @@ fun SearchScreen(
                 }
 
                 val columns = if (isGridMode) responsiveGridColumns else responsiveColumns
+                val useHorizontalRows = maxWidth >= 600.dp
 
                 when {
-                    isInitialLoading -> ShimmerResultsScreen(isGridMode, columns)
+                    isInitialLoading -> ShimmerResultsScreen(
+                        isGrid = isGridMode,
+                        columns = columns,
+                        useHorizontalRows = useHorizontalRows
+                    )
                     isInitialError -> {
                         val err =
                             (pagingItems.loadState.refresh as LoadState.Error).error
@@ -433,7 +436,8 @@ fun SearchScreen(
                             )
                         } else {
                             SearchResultList(
-                                pagingItems, gridState, columns,
+                                pagingItems, listState,
+                                useHorizontalRows,
                                 navigateToVideo, navigateToChannel, navigateToPlaylist,
                                 dismissKeyboard
                             )
@@ -832,16 +836,15 @@ private fun SearchFiltersBar(
 @Composable
 private fun SearchResultList(
     pagingItems: androidx.paging.compose.LazyPagingItems<SearchResultItem>,
-    gridState: LazyGridState,
-    columns: Int,
+    listState: LazyListState,
+    useHorizontalRows: Boolean,
     onVideoClick: (Video) -> Unit,
     onChannelClick: (Channel) -> Unit,
     onPlaylistClick: (Playlist) -> Unit,
     dismissKeyboard: () -> Unit
 ) {
-    LazyVerticalGrid(
-        state = gridState,
-        columns = GridCells.Fixed(columns),
+    LazyColumn(
+        state = listState,
         modifier = Modifier
             .fillMaxSize()
             .pointerInput(Unit) {
@@ -856,18 +859,7 @@ private fun SearchResultList(
                     }
                 }
             },
-        contentPadding = PaddingValues(
-            start = if (columns == 1) 0.dp else 16.dp,
-            end = if (columns == 1) 0.dp else 16.dp,
-            top = 8.dp,
-            bottom = 90.dp
-        ),
-        horizontalArrangement = Arrangement.spacedBy(
-            if (columns == 1) 0.dp else 12.dp
-        ),
-        verticalArrangement = Arrangement.spacedBy(
-            if (columns == 1) 0.dp else 12.dp
-        )
+        contentPadding = PaddingValues(top = 8.dp, bottom = 90.dp)
     ) {
         items(
             count = pagingItems.itemCount,
@@ -880,10 +872,6 @@ private fun SearchResultList(
                     null -> "null"
                 }
                 "${prefix}_$i"
-            },
-            span = { i ->
-                if (pagingItems.peek(i) is SearchResultItem.ShortsShelfResult)
-                    GridItemSpan(maxLineSpan) else GridItemSpan(1)
             }
         ) { i ->
             val item = pagingItems[i] ?: return@items
@@ -894,23 +882,40 @@ private fun SearchResultList(
             ) {
                 when (item) {
                     is SearchResultItem.VideoResult ->
-                        VideoCardFullWidth(
-                            video = item.video,
-                            modifier = Modifier.padding(vertical = 4.dp),
-                            onClick = { onVideoClick(item.video) },
-                            onChannelClick = { channelId ->
-                                onChannelClick(
-                                    Channel(
-                                        id = channelId,
-                                        name = item.video.channelName,
-                                        thumbnailUrl = item.video.channelThumbnailUrl
-                                            ?: "",
-                                        subscriberCount = 0,
-                                        url = "https://www.youtube.com/channel/$channelId"
+                        if (useHorizontalRows) {
+                            SearchVideoResultRow(
+                                video = item.video,
+                                onClick = { onVideoClick(item.video) },
+                                onChannelClick = { channelId ->
+                                    onChannelClick(
+                                        Channel(
+                                            id = channelId,
+                                            name = item.video.channelName,
+                                            thumbnailUrl = item.video.channelThumbnailUrl,
+                                            subscriberCount = 0,
+                                            url = "https://www.youtube.com/channel/$channelId"
+                                        )
                                     )
-                                )
-                            }
-                        )
+                                }
+                            )
+                        } else {
+                            VideoCardFullWidth(
+                                video = item.video,
+                                modifier = Modifier.padding(vertical = 4.dp),
+                                onClick = { onVideoClick(item.video) },
+                                onChannelClick = { channelId ->
+                                    onChannelClick(
+                                        Channel(
+                                            id = channelId,
+                                            name = item.video.channelName,
+                                            thumbnailUrl = item.video.channelThumbnailUrl,
+                                            subscriberCount = 0,
+                                            url = "https://www.youtube.com/channel/$channelId"
+                                        )
+                                    )
+                                }
+                            )
+                        }
                     is SearchResultItem.ChannelResult ->
                         SearchChannelCard(
                             item.channel,
@@ -921,6 +926,7 @@ private fun SearchResultList(
                     is SearchResultItem.PlaylistResult ->
                         PlaylistCard(
                             item.playlist,
+                            modifier = Modifier.padding(horizontal = 12.dp),
                             onClick = {
                                 onPlaylistClick(item.playlist)
                             }
@@ -931,7 +937,7 @@ private fun SearchResultList(
             }
         }
 
-        item(span = { GridItemSpan(maxLineSpan) }) {
+        item {
             PagingFooter(
                 pagingItems.loadState.append,
                 pagingItems::retry,
@@ -1002,8 +1008,7 @@ private fun SearchResultGrid(
                                 Channel(
                                     id = channelId,
                                     name = item.video.channelName,
-                                    thumbnailUrl = item.video.channelThumbnailUrl
-                                        ?: "",
+                                    thumbnailUrl = item.video.channelThumbnailUrl,
                                     subscriberCount = 0,
                                     url = "https://www.youtube.com/channel/$channelId"
                                 )
@@ -1035,6 +1040,128 @@ private fun SearchResultGrid(
                 pagingItems::retry,
                 pagingItems.itemCount
             )
+        }
+    }
+}
+
+@Composable
+private fun SearchVideoResultRow(
+    video: Video,
+    onClick: () -> Unit,
+    onChannelClick: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val metadata = buildList {
+        if (video.viewCount >= 0L) {
+            add(stringResource(R.string.views_template, formatViewCount(video.viewCount)))
+        }
+        video.uploadDate.takeIf { it.isNotBlank() }?.let(::add)
+    }.joinToString(" • ")
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+        verticalAlignment = Alignment.Top
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(0.34f)
+                .widthIn(min = 220.dp, max = 380.dp)
+                .aspectRatio(16f / 9f)
+                .clip(MaterialTheme.shapes.medium)
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+        ) {
+            VideoThumbnailImage(
+                videoId = video.id,
+                model = video.thumbnailUrl,
+                contentDescription = video.title,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop
+            )
+
+            if (video.isLive || video.duration > 0) {
+                Surface(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(8.dp),
+                    shape = MaterialTheme.shapes.small,
+                    color = if (video.isLive) {
+                        MaterialTheme.colorScheme.errorContainer
+                    } else {
+                        MaterialTheme.colorScheme.inverseSurface
+                    },
+                    contentColor = if (video.isLive) {
+                        MaterialTheme.colorScheme.onErrorContainer
+                    } else {
+                        MaterialTheme.colorScheme.inverseOnSurface
+                    }
+                ) {
+                    Text(
+                        text = if (video.isLive) {
+                            stringResource(R.string.status_live)
+                        } else {
+                            formatDuration(video.duration)
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                    )
+                }
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(top = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = video.title,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis
+            )
+
+            if (video.channelName.isNotBlank()) {
+                Row(
+                    modifier = Modifier
+                        .clickable { onChannelClick(video.channelId) },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    AsyncImage(
+                        model = video.channelThumbnailUrl.takeIf { it.isNotBlank() },
+                        contentDescription = video.channelName,
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.surfaceVariant),
+                        contentScale = ContentScale.Crop
+                    )
+                    Text(
+                        text = video.channelName,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            if (metadata.isNotBlank()) {
+                Text(
+                    text = metadata,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }
@@ -1159,7 +1286,11 @@ private fun PagingFooter(
 }
 
 @Composable
-private fun ShimmerResultsScreen(isGrid: Boolean, columns: Int) {
+private fun ShimmerResultsScreen(
+    isGrid: Boolean,
+    columns: Int,
+    useHorizontalRows: Boolean
+) {
     if (isGrid) {
         LazyVerticalGrid(
             columns = GridCells.Fixed(columns),
@@ -1171,25 +1302,14 @@ private fun ShimmerResultsScreen(isGrid: Boolean, columns: Int) {
             items(8) { ShimmerGridVideoCard() }
         }
     } else {
-        LazyVerticalGrid(
-            columns = GridCells.Fixed(columns),
+        LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(
-                start = if (columns == 1) 0.dp else 16.dp,
-                end = if (columns == 1) 0.dp else 16.dp,
-                top = 8.dp,
-                bottom = 80.dp
-            ),
-            horizontalArrangement = Arrangement.spacedBy(
-                if (columns == 1) 0.dp else 12.dp
-            ),
-            verticalArrangement = Arrangement.spacedBy(
-                if (columns == 1) 0.dp else 12.dp
-            )
+            contentPadding = PaddingValues(top = 8.dp, bottom = 80.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             items(8) {
-                if (columns == 1) ShimmerVideoCardFullWidth()
-                else ShimmerGridVideoCard()
+                if (useHorizontalRows) ShimmerVideoCardHorizontal()
+                else ShimmerVideoCardFullWidth()
             }
         }
     }

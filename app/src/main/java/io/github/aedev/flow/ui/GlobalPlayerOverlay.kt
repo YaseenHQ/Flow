@@ -13,7 +13,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -43,8 +43,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.compose.ui.window.DialogProperties
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.collectAsState
@@ -63,6 +67,7 @@ import io.github.aedev.flow.ui.screens.player.VideoPlayerViewModel
 import io.github.aedev.flow.ui.screens.player.VideoPlayerUiState
 import io.github.aedev.flow.ui.screens.player.components.VideoPlayerSurface
 import io.github.aedev.flow.ui.components.FlowChaptersBottomSheet
+import io.github.aedev.flow.ui.components.FlowDescriptionBottomSheet
 import io.github.aedev.flow.ui.components.CommentSortFilterChips
 import io.github.aedev.flow.ui.components.FlowCommentsList
 import io.github.aedev.flow.ui.components.commentTimestampToMs
@@ -120,6 +125,7 @@ import kotlinx.coroutines.launch
  * @param onNavigateToChannel Called when navigating to a channel
  * @param onNavigateToShorts Called when navigating to shorts
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @UnstableApi
 @Composable
 fun GlobalPlayerOverlay(
@@ -141,6 +147,11 @@ fun GlobalPlayerOverlay(
     val activity = context as ComponentActivity
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
+    val config = LocalConfiguration.current
+    val isLandscape = config.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+    val isTablet = config.smallestScreenWidthDp >= 600
+    val isFoldableWindow = rememberIsFoldableWindow(activity)
+    val isAdaptiveLargeScreen = isTablet || isFoldableWindow
     
     val playerViewModel: VideoPlayerViewModel = hiltViewModel(activity)
     val playerUiState by playerViewModel.uiState.collectAsStateWithLifecycle()
@@ -305,8 +316,6 @@ fun GlobalPlayerOverlay(
     val isDlnaDiscovering by DlnaCastManager.isDiscovering.collectAsState()
     
     val localIsInPipMode by GlobalPlayerState.isInPipMode.collectAsState()
-    var keepMiniOnQueueAutoAdvance by remember { mutableStateOf(false) }
-    
     val progressProvider = remember {
         {
             if (screenState.duration > 0) {
@@ -341,9 +350,6 @@ fun GlobalPlayerOverlay(
         }
     }
 
-    val config = LocalConfiguration.current
-    val isLandscape = config.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
-    val isTablet = config.smallestScreenWidthDp >= 600
     val windowInsetDensity = LocalDensity.current
     val layoutDirection = LocalLayoutDirection.current
     val sponsorSkipEndPadding = with(windowInsetDensity) {
@@ -363,13 +369,6 @@ fun GlobalPlayerOverlay(
         }
     }
 
-    LaunchedEffect(isLandscape, isTablet, localIsInPipMode) {
-        if (isLandscape && !isTablet && !localIsInPipMode && playerSheetState.currentValue == PlayerSheetValue.Expanded) {
-            // Automatically enter fullscreen on phones when rotated to landscape
-            screenState.isFullscreen = true
-        }
-    }
-
     // Handle Back press in Fullscreen
     BackHandler(enabled = screenState.isFullscreen) {
         screenState.isFullscreen = false
@@ -384,23 +383,11 @@ fun GlobalPlayerOverlay(
         }
     }
 
-    LaunchedEffect(Unit) {
-        EnhancedPlayerManager.getInstance().queueAutoAdvanceEvent.collect {
-            keepMiniOnQueueAutoAdvance = playerSheetState.currentValue == PlayerSheetValue.Collapsed
-        }
-    }
-    
     LaunchedEffect(playerUiState.isLoading) {
-        val isQueueAutoAdvanceInMiniPlayer =
-            keepMiniOnQueueAutoAdvance &&
-            playerState.queueTitle != null &&
-            playerSheetState.currentValue == PlayerSheetValue.Collapsed
-
         if (
             playerUiState.isLoading &&
             !playerUiState.isRestoredSession &&
-            !playerUiState.resumedInMiniPlayer &&
-            !isQueueAutoAdvanceInMiniPlayer
+            !playerUiState.resumedInMiniPlayer
         ) {
             playerSheetState.expand()
         }
@@ -408,7 +395,6 @@ fun GlobalPlayerOverlay(
             if (playerUiState.resumedInMiniPlayer) {
                 playerViewModel.clearResumedInMiniPlayer()
             }
-            keepMiniOnQueueAutoAdvance = false
         }
     }
 
@@ -472,7 +458,8 @@ fun GlobalPlayerOverlay(
         lifecycleOwner = lifecycleOwner,
         fullscreenBrightnessLevel = if (rememberBrightnessEnabled) screenState.brightnessLevel else null,
         suppressFullscreenRequest = pipForcedFullscreen,
-        isPortrait = screenState.isFullscreenPortrait
+        isPortrait = screenState.isFullscreenPortrait,
+        isAdaptiveLargeScreen = isAdaptiveLargeScreen
     )
     
     OrientationResetEffect(activity)
@@ -550,6 +537,7 @@ fun GlobalPlayerOverlay(
         isFullscreen = screenState.isFullscreen,
         videoAspectRatio = effectiveVideoAspectRatio,
         isPortraitFullscreen = screenState.isFullscreenPortrait,
+        isAdaptiveLargeScreen = isAdaptiveLargeScreen,
         onEnterFullscreen = { screenState.isFullscreen = true },
         onExitFullscreen = {
             screenState.isFullscreen = false
@@ -681,7 +669,27 @@ fun GlobalPlayerOverlay(
         } else {
             defaultMediaSheetExpandedHeight
         }
+        val isTabletLandscapeSidePanel =
+            isAdaptiveLargeScreen &&
+                maxWidth > maxHeight &&
+                !screenState.isFullscreen &&
+                !localIsInPipMode
         val canUseFullscreenSidePanel = screenState.isFullscreen && maxWidth > maxHeight
+        val canUseSidePanel = canUseFullscreenSidePanel || isTabletLandscapeSidePanel
+
+        LaunchedEffect(canUseSidePanel, screenState.showCommentsSheet, screenState.showLiveChatSheet) {
+            if (canUseSidePanel) {
+                if (screenState.showCommentsSheet) {
+                    screenState.showCommentsSheet = false
+                    screenState.showCommentsFullscreen = true
+                }
+                if (screenState.showLiveChatSheet) {
+                    screenState.showLiveChatSheet = false
+                    screenState.showLiveChatFullscreen = true
+                }
+            }
+        }
+
         val settingsInitialPage = when {
             screenState.showQualitySelector -> PlayerSettingsPage.Quality
             screenState.showAudioTrackSelector -> PlayerSettingsPage.Audio
@@ -697,20 +705,28 @@ fun GlobalPlayerOverlay(
         val showLiveChatSidePanel = screenState.showLiveChatFullscreen && playerUiState.isLiveChatAvailable
         val showCommentsSidePanel = screenState.showCommentsFullscreen && commentsEnabled
         val showSleepTimerSidePanel = screenState.showSleepTimerSheet
-        val fullscreenSidePanelVisible = canUseFullscreenSidePanel &&
-            (showSettingsSurface || screenState.showChaptersSheet || showLiveChatSidePanel || showCommentsSidePanel || showSleepTimerSidePanel)
-        val fullscreenDrawerWidth = minOf(maxWidth * 0.42f, 420.dp)
-        val fullscreenDrawerWidthPx = with(density) { fullscreenDrawerWidth.toPx() }
+        val fullscreenSidePanelVisible = canUseSidePanel &&
+            (showSettingsSurface || screenState.showDescriptionSheet || screenState.showChaptersSheet || showLiveChatSidePanel || showCommentsSidePanel || showSleepTimerSidePanel)
+        // The tablet watch layout reserves 65% of the window for video and 35% for
+        // recommendations. Keep the side panel inside that same right-hand pane so
+        // comments/settings never cover the video surface.
+        val fullscreenDrawerWidth = if (isTabletLandscapeSidePanel) {
+            maxWidth * 0.35f
+        } else {
+            minOf(maxWidth * 0.42f, 420.dp)
+        }
+        val fullscreenSidePanelHeight = maxHeight
+        val fullscreenDrawerHeightPx = with(density) { fullscreenSidePanelHeight.toPx() }
         val fullscreenDrawerOffsetPx = remember { Animatable(0f) }
 
-        LaunchedEffect(fullscreenSidePanelVisible, fullscreenDrawerWidthPx) {
+        LaunchedEffect(fullscreenSidePanelVisible, fullscreenDrawerHeightPx) {
             fullscreenDrawerOffsetPx.updateBounds(
                 lowerBound = 0f,
-                upperBound = fullscreenDrawerWidthPx
+                upperBound = fullscreenDrawerHeightPx
             )
             if (fullscreenSidePanelVisible) {
                 if (fullscreenDrawerOffsetPx.value == 0f) {
-                    fullscreenDrawerOffsetPx.snapTo(fullscreenDrawerWidthPx)
+                    fullscreenDrawerOffsetPx.snapTo(fullscreenDrawerHeightPx)
                 }
                 fullscreenDrawerOffsetPx.animateTo(
                     targetValue = 0f,
@@ -722,24 +738,24 @@ fun GlobalPlayerOverlay(
         fun closeFullscreenSidePanel() {
             scope.launch {
                 fullscreenDrawerOffsetPx.animateTo(
-                    targetValue = fullscreenDrawerWidthPx,
+                    targetValue = fullscreenDrawerHeightPx,
                     animationSpec = tween(durationMillis = 220)
                 )
                 screenState.dismissMediaSheets()
                 screenState.showSleepTimerSheet = false
             }
         }
-        val fullscreenSidePanelDragModifier = Modifier.pointerInput(fullscreenDrawerWidthPx, fullscreenSidePanelVisible) {
-            if (!fullscreenSidePanelVisible || fullscreenDrawerWidthPx <= 0f) return@pointerInput
+        val fullscreenSidePanelDragModifier = Modifier.pointerInput(fullscreenDrawerHeightPx, fullscreenSidePanelVisible) {
+            if (!fullscreenSidePanelVisible || fullscreenDrawerHeightPx <= 0f) return@pointerInput
             val velocityTracker = VelocityTracker()
-            detectHorizontalDragGestures(
-                onHorizontalDrag = { change, dragAmount ->
+            detectVerticalDragGestures(
+                onVerticalDrag = { change, dragAmount ->
                     velocityTracker.addPointerInputChange(change)
                     change.consume()
                     scope.launch {
                         fullscreenDrawerOffsetPx.snapTo(
                             (fullscreenDrawerOffsetPx.value + dragAmount)
-                                .coerceIn(0f, fullscreenDrawerWidthPx)
+                                .coerceIn(0f, fullscreenDrawerHeightPx)
                         )
                     }
                 },
@@ -753,10 +769,10 @@ fun GlobalPlayerOverlay(
                     }
                 },
                 onDragEnd = {
-                    val velocityX = velocityTracker.calculateVelocity().x
+                    val velocityY = velocityTracker.calculateVelocity().y
                     velocityTracker.resetTracking()
-                    val shouldDismiss = velocityX > 900f ||
-                        fullscreenDrawerOffsetPx.value > fullscreenDrawerWidthPx * 0.38f
+                    val shouldDismiss = velocityY > 900f ||
+                        fullscreenDrawerOffsetPx.value > fullscreenDrawerHeightPx * 0.38f
                     if (shouldDismiss) {
                         closeFullscreenSidePanel()
                     } else {
@@ -771,13 +787,13 @@ fun GlobalPlayerOverlay(
             )
         }
         val fullscreenDrawerOffset = with(density) { fullscreenDrawerOffsetPx.value.toDp() }
-        val fullscreenReservedWidth = if (fullscreenSidePanelVisible) {
-            (fullscreenDrawerWidth - fullscreenDrawerOffset).coerceIn(0.dp, fullscreenDrawerWidth)
+        val sidePanelVisibility = if (fullscreenSidePanelVisible && fullscreenDrawerHeightPx > 0f) {
+            (1f - fullscreenDrawerOffsetPx.value / fullscreenDrawerHeightPx).coerceIn(0f, 1f)
         } else {
-            0.dp
+            0f
         }
-        val fullscreenSidePanelHeight = maxHeight
-        val fullscreenPlayerWidth = if (fullscreenSidePanelVisible) {
+        val fullscreenReservedWidth = fullscreenDrawerWidth * sidePanelVisibility
+        val fullscreenPlayerWidth = if (fullscreenSidePanelVisible && canUseFullscreenSidePanel) {
             (maxWidth - fullscreenReservedWidth).coerceAtLeast(maxWidth * 0.58f)
         } else {
             maxWidth
@@ -787,6 +803,7 @@ fun GlobalPlayerOverlay(
                 state = playerSheetState,
                 progress = progressProvider,
                 isFullscreen = screenState.isFullscreen,
+                isFoldableWindow = isFoldableWindow,
                 thumbnailUrl = video.thumbnailUrl.takeIf { it.isNotEmpty() }
                     ?: "https://i.ytimg.com/vi/${video.id}/hq720.jpg",
                 videoAspectRatio = effectiveVideoAspectRatio,
@@ -1188,7 +1205,7 @@ fun GlobalPlayerOverlay(
                                 isCommentsAvailable = isCommentsAvailable,
                                 isCommentsPanelOpen = screenState.showCommentsFullscreen || screenState.showCommentsSheet,
                                 onCommentsClick = {
-                                    if (canUseFullscreenSidePanel) {
+                                    if (canUseSidePanel) {
                                         if (screenState.showCommentsFullscreen) {
                                             screenState.showCommentsFullscreen = false
                                         } else {
@@ -1232,6 +1249,7 @@ fun GlobalPlayerOverlay(
                         alpha = alpha,
                         videoPlayerHeight = videoHeight,
                         screenState = screenState,
+                        isFoldableWindow = isFoldableWindow,
                         onVideoClick = { clickedVideo ->
                             if (clickedVideo.isShort) {
                                 onClose()
@@ -1356,17 +1374,42 @@ fun GlobalPlayerOverlay(
 
         BackHandler(enabled = fullscreenSidePanelVisible, onBack = ::closeFullscreenSidePanel)
 
-        if (fullscreenSidePanelVisible) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .offset(x = fullscreenDrawerOffset)
-                    .width(fullscreenDrawerWidth)
-                    .fillMaxHeight()
-                    .then(fullscreenSidePanelDragModifier)
-                    .background(MaterialTheme.colorScheme.surface)
-                    .zIndex(8f)
-            ) {
+        // All player-owned sheets and dialogs share one explicit top layer. This is important
+        // when the video uses SurfaceView: the surface is configured as a media overlay, while
+        // this Compose layer owns every interactive surface that must sit above it.
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .zIndex(100f)
+        ) {
+            if (fullscreenSidePanelVisible) {
+                Dialog(
+                    onDismissRequest = ::closeFullscreenSidePanel,
+                    properties = DialogProperties(
+                        usePlatformDefaultWidth = false,
+                        decorFitsSystemWindows = false,
+                        dismissOnClickOutside = false
+                    )
+                ) {
+                    val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
+                    DisposableEffect(dialogWindow) {
+                        if (dialogWindow != null) {
+                            dialogWindow.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+                            dialogWindow.setDimAmount(0f)
+                        }
+                        onDispose { }
+                    }
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.CenterEnd)
+                                .offset(y = fullscreenDrawerOffset)
+                                .width(fullscreenDrawerWidth)
+                                .fillMaxHeight()
+                                .then(fullscreenSidePanelDragModifier)
+                                .background(MaterialTheme.colorScheme.surface)
+                                .zIndex(8f)
+                        ) {
                 if (showSettingsSurface) {
                     SettingsMenuDialog(
                         playerState = playerState,
@@ -1435,6 +1478,35 @@ fun GlobalPlayerOverlay(
                         useGroupedQualitySelector = groupedQualitySelectorEnabled,
                         modifier = Modifier.fillMaxSize()
                     )
+                } else if (screenState.showDescriptionSheet) {
+                    val currentVideo = remember(playerUiState.streamInfo, video) {
+                        val streamInfo = playerUiState.streamInfo
+                        if (streamInfo != null) {
+                            Video(
+                                id = streamInfo.id ?: video.id,
+                                title = streamInfo.name ?: video.title,
+                                channelName = streamInfo.uploaderName ?: video.channelName,
+                                channelId = streamInfo.uploaderUrl?.substringAfterLast("/") ?: video.channelId,
+                                thumbnailUrl = streamInfo.thumbnails.maxByOrNull { it.height }?.url ?: video.thumbnailUrl,
+                                duration = streamInfo.duration.toInt(),
+                                viewCount = streamInfo.viewCount,
+                                likeCount = streamInfo.likeCount,
+                                uploadDate = streamInfo.textualUploadDate ?: video.uploadDate,
+                                description = streamInfo.description?.content ?: video.description,
+                                channelThumbnailUrl = playerUiState.channelAvatarUrl ?: video.channelThumbnailUrl
+                            )
+                        } else {
+                            video
+                        }
+                    }
+                    FlowDescriptionBottomSheet(
+                        video = currentVideo,
+                        tags = playerUiState.streamInfo?.tags ?: emptyList(),
+                        onTimestampClick = { EnhancedPlayerManager.getInstance().seekTo(commentTimestampToMs(it)) },
+                        expandedHeight = fullscreenSidePanelHeight,
+                        modifier = Modifier.fillMaxSize(),
+                        onDismiss = { closeFullscreenSidePanel() }
+                    )
                 } else if (screenState.showChaptersSheet) {
                     val chaptersPositionMs by remember {
                         derivedStateOf { (screenState.currentPosition / 1_000L) * 1_000L }
@@ -1462,6 +1534,14 @@ fun GlobalPlayerOverlay(
                     )
                 } else if (showLiveChatSidePanel) {
                     androidx.compose.foundation.layout.Column(Modifier.fillMaxSize()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 4.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            BottomSheetDefaults.DragHandle()
+                        }
                         androidx.compose.foundation.layout.Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1490,6 +1570,14 @@ fun GlobalPlayerOverlay(
                     }
                 } else if (showCommentsSidePanel) {
                     Column(Modifier.fillMaxSize()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 4.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            BottomSheetDefaults.DragHandle()
+                        }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1502,7 +1590,7 @@ fun GlobalPlayerOverlay(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Spacer(Modifier.weight(1f))
-                            IconButton(onClick = { closeFullscreenSidePanel() }) {
+                            IconButton(onClick = { screenState.dismissMediaSheets() }) {
                                 Icon(
                                     Icons.Rounded.Close,
                                     contentDescription = stringResource(R.string.close)
@@ -1538,98 +1626,103 @@ fun GlobalPlayerOverlay(
                             modifier = Modifier.fillMaxWidth().weight(1f)
                         )
                     }
-                }
+                        }
+                    }
+            }
             }
         }
-        
-        // Dialogs
-        PlayerDialogsContainer(
-            screenState = screenState,
-            playerState = playerState,
-            uiState = playerUiState,
-            video = completeVideo,
-            viewModel = playerViewModel,
-            renderSettingsMenu = !canUseFullscreenSidePanel,
-            mediaSheetExpandedHeight = mediaSheetExpandedHeight,
-            mediaSheetCollapsedHeight = mediaSheetCollapsedHeight,
-            onMediaSheetProgressChange = updateMediaSheetProgress
-        )
 
-        // SB Submit dialog
-        if (showSbSubmitDialog) {
-            val initialPosition = remember { screenState.currentPosition }
-            io.github.aedev.flow.ui.screens.player.dialogs.SbSubmitSegmentDialog(
-                videoId = video.id,
-                currentPositionMs = initialPosition,
-                onDismiss = { showSbSubmitDialog = false }
+            // Dialogs
+            PlayerDialogsContainer(
+                screenState = screenState,
+                playerState = playerState,
+                uiState = playerUiState,
+                video = completeVideo,
+                viewModel = playerViewModel,
+                renderSettingsMenu = !canUseSidePanel,
+                mediaSheetExpandedHeight = mediaSheetExpandedHeight,
+                mediaSheetCollapsedHeight = mediaSheetCollapsedHeight,
+                onMediaSheetProgressChange = updateMediaSheetProgress
+            )
+
+            // SB Submit dialog
+            if (showSbSubmitDialog) {
+                val initialPosition = remember { screenState.currentPosition }
+                io.github.aedev.flow.ui.screens.player.dialogs.SbSubmitSegmentDialog(
+                    videoId = video.id,
+                    currentPositionMs = initialPosition,
+                    onDismiss = { showSbSubmitDialog = false }
+                )
+            }
+        
+            // DLNA device picker dialog
+            if (showDlnaDialog) {
+                DlnaDevicePickerDialog(
+                    devices = dlnaDevices,
+                    isDiscovering = isDlnaDiscovering,
+                    isCasting = DlnaCastManager.isCasting,
+                    videoTitle = video.title,
+                    onDeviceSelected = { device ->
+                        val currentPlayerUrl = EnhancedPlayerManager.getInstance().getPlayer()
+                            ?.currentMediaItem?.localConfiguration?.uri?.toString()
+                        DlnaCastManager.castStreamInfo(
+                            device = device,
+                            title = video.title,
+                            streamInfo = playerUiState.streamInfo,
+                            currentPlayerUrl = currentPlayerUrl
+                        )
+                        showDlnaDialog = false
+                    },
+                    onStopCasting = {
+                        DlnaCastManager.disconnect()
+                        showDlnaDialog = false
+                    },
+                    onDismiss = {
+                        DlnaCastManager.stopDiscovery()
+                        showDlnaDialog = false
+                    }
+                )
+            }
+
+            // Bottom Sheets
+            PlayerBottomSheetsContainer(
+                screenState = screenState,
+                uiState = playerUiState,
+                video = video,
+                completeVideo = completeVideo,
+                disableShortsPlayer = disableShortsPlayer,
+                showShortsPlayerPrompt = showShortsPlayerPrompt,
+                comments = comments,
+                commentsEnabled = commentsEnabled,
+                isLoadingComments = isLoadingComments,
+                isLoadingMoreComments = isLoadingMoreComments,
+                hasMoreComments = hasMoreComments,
+                onLoadMoreComments = { videoId -> playerViewModel.loadMoreComments(videoId) },
+                mediaSheetExpandedHeight = mediaSheetExpandedHeight,
+                mediaSheetCollapsedHeight = mediaSheetCollapsedHeight,
+                context = context,
+                onPlayAsShort = { videoId ->
+                    onClose()
+                    onNavigateToShorts(videoId)
+                },
+                onPlayAsMusic = { _ ->
+                    // Handle play as music - still placeholder for now
+                },
+                onLoadReplies = { comment ->
+                    playerViewModel.loadCommentReplies(comment)
+                },
+                onLoadMoreReplies = { comment ->
+                    playerViewModel.loadMoreCommentReplies(comment)
+                },
+                onNavigateToChannel = { channelId ->
+                    onNavigateToChannel(channelId)
+                },
+                renderCommentsSheet = !canUseSidePanel,
+                renderDescriptionSheet = !canUseSidePanel,
+                renderChaptersSheet = !canUseSidePanel,
+                renderSleepTimerSheet = !canUseSidePanel,
+                onMediaSheetProgressChange = updateMediaSheetProgress
             )
         }
-        
-        // DLNA device picker dialog
-        if (showDlnaDialog) {
-            DlnaDevicePickerDialog(
-                devices = dlnaDevices,
-                isDiscovering = isDlnaDiscovering,
-                isCasting = DlnaCastManager.isCasting,
-                videoTitle = video.title,
-                onDeviceSelected = { device ->
-                    val currentPlayerUrl = EnhancedPlayerManager.getInstance().getPlayer()
-                        ?.currentMediaItem?.localConfiguration?.uri?.toString()
-                    DlnaCastManager.castStreamInfo(
-                        device = device,
-                        title = video.title,
-                        streamInfo = playerUiState.streamInfo,
-                        currentPlayerUrl = currentPlayerUrl
-                    )
-                    showDlnaDialog = false
-                },
-                onStopCasting = {
-                    DlnaCastManager.disconnect()
-                    showDlnaDialog = false
-                },
-                onDismiss = {
-                    DlnaCastManager.stopDiscovery()
-                    showDlnaDialog = false
-                }
-            )
-        }
-        
-        // Bottom Sheets
-        PlayerBottomSheetsContainer(
-            screenState = screenState,
-            uiState = playerUiState,
-            video = video,
-            completeVideo = completeVideo,
-            disableShortsPlayer = disableShortsPlayer,
-            showShortsPlayerPrompt = showShortsPlayerPrompt,
-            comments = comments,
-            commentsEnabled = commentsEnabled,
-            isLoadingComments = isLoadingComments,
-            isLoadingMoreComments = isLoadingMoreComments,
-            hasMoreComments = hasMoreComments,
-            onLoadMoreComments = { videoId -> playerViewModel.loadMoreComments(videoId) },
-            mediaSheetExpandedHeight = mediaSheetExpandedHeight,
-            mediaSheetCollapsedHeight = mediaSheetCollapsedHeight,
-            context = context,
-            onPlayAsShort = { videoId ->
-                onClose()
-                onNavigateToShorts(videoId)
-            },
-            onPlayAsMusic = { _ ->
-                // Handle play as music - still placeholder for now
-            },
-            onLoadReplies = { comment ->
-                playerViewModel.loadCommentReplies(comment)
-            },
-            onLoadMoreReplies = { comment ->
-                playerViewModel.loadMoreCommentReplies(comment)
-            },
-            onNavigateToChannel = { channelId ->
-                onNavigateToChannel(channelId)
-            },
-            renderChaptersSheet = !canUseFullscreenSidePanel,
-            renderSleepTimerSheet = !canUseFullscreenSidePanel,
-            onMediaSheetProgressChange = updateMediaSheetProgress
-        )
     }
 }

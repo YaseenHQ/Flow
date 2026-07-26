@@ -24,6 +24,7 @@ fun PlayerBackground(
     style: MusicPlayerBackgroundStyle,
     paletteBaseColor: Color,
     paletteAccentColor: Color,
+    solidBlack: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val baseColor = paletteBaseColor.copy(alpha = 0.78f)
@@ -34,6 +35,10 @@ fun PlayerBackground(
             .fillMaxSize()
             .background(Color.Black)
     ) {
+        if (solidBlack) {
+            return@Box
+        }
+
         when (style) {
             MusicPlayerBackgroundStyle.DEFAULT -> {
                 Box(

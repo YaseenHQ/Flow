@@ -467,19 +467,45 @@ class MusicPlayerViewModel @Inject constructor(
 
     fun switchMode(isVideo: Boolean) {
         val currentTrack = _uiState.value.currentTrack ?: return
+        if (currentTrack.isVideoSong == isVideo) return
+
         viewModelScope.launch {
             try {
                 val url = if (isVideo) {
                     YouTubeMusicService.getVideoUrl(currentTrack.videoId)
                 } else {
-                    YouTubeMusicService.getAudioUrl(currentTrack.videoId)
+                    "music://${currentTrack.videoId}"
                 }
-                
-                if (url != null) {
-                    EnhancedMusicPlayerManager.switchMode(url)
+
+                if (url == null) {
+                    EnhancedMusicPlayerManager.showPlaybackWarning(
+                        context.getString(R.string.music_video_unavailable)
+                    )
+                    return@launch
+                }
+
+                val updatedTrack = currentTrack.copy(isVideoSong = isVideo)
+                val updatedQueue = _uiState.value.queue.map { track ->
+                    if (track.videoId == currentTrack.videoId) updatedTrack else track
+                }
+
+                EnhancedMusicPlayerManager.switchMode(url)
+                EnhancedMusicPlayerManager.updateQueue(updatedQueue)
+                EnhancedMusicPlayerManager.setCurrentTrack(
+                    updatedTrack,
+                    _uiState.value.playingFrom
+                )
+                _uiState.update {
+                    it.copy(
+                        currentTrack = updatedTrack,
+                        queue = updatedQueue
+                    )
                 }
             } catch (e: Exception) {
-                e.printStackTrace()
+                android.util.Log.w("MusicPlayerViewModel", "Failed to switch music mode", e)
+                EnhancedMusicPlayerManager.showPlaybackWarning(
+                    context.getString(R.string.music_video_unavailable)
+                )
             }
         }
     }

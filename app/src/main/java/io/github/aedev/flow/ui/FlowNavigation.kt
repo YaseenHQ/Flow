@@ -43,6 +43,7 @@ import io.github.aedev.flow.ui.screens.player.VideoPlayerViewModel
 import io.github.aedev.flow.ui.screens.player.VideoPlayerUiState
 import io.github.aedev.flow.ui.screens.search.SearchScreen
 import io.github.aedev.flow.ui.screens.settings.SettingsScreen
+import io.github.aedev.flow.ui.screens.settings.SettingsTabletDetailContent
 import io.github.aedev.flow.ui.screens.settings.ImportDataScreen
 import io.github.aedev.flow.ui.screens.personality.FlowPersonalityScreen
 import io.github.aedev.flow.ui.screens.shorts.ShortsScreen
@@ -343,7 +344,6 @@ fun NavGraphBuilder.flowAppGraph(
             onNavigateBack = { navController.popBackStack() },
             onNavigateToAppearance = { navController.navigate("settings/appearance") },
             onNavigateToPlayerAppearance = { navController.navigate("settings/player_appearance") },
-            onNavigateToDonations = { navController.navigate("donations") },
             onNavigateToPersonality = { navController.navigate("personality") },
             onNavigateToDownloads = { navController.navigate("settings/downloads") },
             onNavigateToTimeManagement = { navController.navigate("settings/time_management") },
@@ -364,7 +364,24 @@ fun NavGraphBuilder.flowAppGraph(
             onNavigateToAutoBackup = { navController.navigate("settings/auto_backup") },
             onNavigateToSyncDevices = { navController.navigate("settings/sync_devices") },
             onNavigateToExport = { navController.navigate("settings/export") },
-            onNavigateToSponsorBlockSettings = { navController.navigate("settings/sponsorblock") }
+            onNavigateToSponsorBlockSettings = { navController.navigate("settings/sponsorblock") },
+            tabletDetailContent = { destination ->
+                SettingsTabletDetailContent(
+                    destination = destination,
+                    currentTheme = currentTheme,
+                    themeVariant = themeVariant,
+                    customThemePalettes = customThemePalettes,
+                    systemLightThemeMode = systemLightThemeMode,
+                    systemDarkThemeMode = systemDarkThemeMode,
+                    systemDarkThemeVariant = systemDarkThemeVariant,
+                    onThemeChange = onThemeChange,
+                    onThemeVariantChange = onThemeVariantChange,
+                    onCustomThemePalettesChange = onCustomThemePalettesChange,
+                    onSystemLightThemeChange = onSystemLightThemeChange,
+                    onSystemDarkThemeChange = onSystemDarkThemeChange,
+                    onSystemDarkThemeVariantChange = onSystemDarkThemeVariantChange
+                )
+            }
         )
     }
 
@@ -491,8 +508,7 @@ fun NavGraphBuilder.flowAppGraph(
         currentRoute.value = "settings/about"
         showBottomNav.value = false
         io.github.aedev.flow.ui.screens.settings.AboutScreen(
-            onNavigateBack = { navController.popBackStack() },
-            onNavigateToDonations = { navController.navigate("donations") }
+            onNavigateBack = { navController.popBackStack() }
         )
     }
 
@@ -552,14 +568,6 @@ fun NavGraphBuilder.flowAppGraph(
         currentRoute.value = "settings/diagnostics"
         showBottomNav.value = false
         io.github.aedev.flow.ui.screens.settings.DiagnosticsScreen(
-            onNavigateBack = { navController.popBackStack() }
-        )
-    }
-
-    composable("donations") {
-        currentRoute.value = "donations"
-        showBottomNav.value = false
-        io.github.aedev.flow.ui.screens.settings.DonationsScreen(
             onNavigateBack = { navController.popBackStack() }
         )
     }

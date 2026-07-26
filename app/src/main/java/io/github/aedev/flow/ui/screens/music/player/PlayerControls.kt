@@ -174,6 +174,8 @@ fun PlayerSecondaryActions(
     onRepeatClick: () -> Unit,
     onQueueClick: () -> Unit,
     onSleepTimerClick: () -> Unit,
+    showLyricsAction: Boolean = true,
+    showQueueAction: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     Row(
@@ -181,14 +183,16 @@ fun PlayerSecondaryActions(
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        SecondaryActionButton(
-            icon = Icons.Outlined.Lyrics,
-            contentDescription = stringResource(R.string.lyrics),
-            isActive = lyricsActive,
-            activeColor = accentColor,
-            onClick = onLyricsClick
-        )
-        Spacer(modifier = Modifier.width(8.dp))
+        if (showLyricsAction) {
+            SecondaryActionButton(
+                icon = Icons.Outlined.Lyrics,
+                contentDescription = stringResource(R.string.lyrics),
+                isActive = lyricsActive,
+                activeColor = accentColor,
+                onClick = onLyricsClick
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+        }
         SecondaryActionButton(
             icon = Icons.Rounded.Shuffle,
             contentDescription = stringResource(R.string.shuffle),
@@ -208,14 +212,16 @@ fun PlayerSecondaryActions(
             activeColor = accentColor,
             onClick = onRepeatClick
         )
-        Spacer(modifier = Modifier.width(8.dp))
-        SecondaryActionButton(
-            icon = Icons.Outlined.QueueMusic,
-            contentDescription = stringResource(R.string.playlist_queue),
-            isActive = false,
-            activeColor = accentColor,
-            onClick = onQueueClick
-        )
+        if (showQueueAction) {
+            Spacer(modifier = Modifier.width(8.dp))
+            SecondaryActionButton(
+                icon = Icons.Outlined.QueueMusic,
+                contentDescription = stringResource(R.string.playlist_queue),
+                isActive = false,
+                activeColor = accentColor,
+                onClick = onQueueClick
+            )
+        }
         Spacer(modifier = Modifier.width(8.dp))
         SecondaryActionButton(
             icon = Icons.Outlined.Bedtime,

@@ -3,6 +3,8 @@ package io.github.aedev.flow.data.music
 import android.util.Log
 import io.github.aedev.flow.FlowApplication
 import io.github.aedev.flow.data.local.PlayerPreferences
+import io.github.aedev.flow.data.paging.PlaylistContinuationPage
+import io.github.aedev.flow.data.paging.collectPlaylistPages
 import io.github.aedev.flow.ui.screens.music.MusicTrack
 import io.github.aedev.flow.innertube.YouTube
 import io.github.aedev.flow.innertube.models.SongItem
@@ -25,6 +27,7 @@ import org.schabi.newpipe.extractor.search.SearchExtractor
 object YouTubeMusicService {
     
     private const val TAG = "YouTubeMusicService"
+    private const val MAX_PLAYLIST_CONTINUATION_PAGES = 100
     
     
     // Popular music categories and search queries
@@ -312,11 +315,13 @@ object YouTubeMusicService {
             val service = ServiceList.YouTube
             val playlistUrl = "https://www.youtube.com/playlist?list=$playlistId"
             val playlistInfo = PlaylistInfo.getInfo(service, playlistUrl)
-            
-            playlistInfo.relatedItems
-                .filterIsInstance<StreamInfoItem>()
-                .filter { isMusicContent(it) } // Filter out compilations in playlists
-                .mapNotNull { convertToMusicTrack(it) }
+
+            fetchAllPlaylistTracks(
+                playlistId = playlistId,
+                playlistUrl = playlistUrl,
+                playlistInfo = playlistInfo,
+                musicOnly = true
+            )
         } catch (e: Exception) {
             Log.e(TAG, "Error fetching playlist tracks: $playlistId", e)
             emptyList()
@@ -370,10 +375,13 @@ object YouTubeMusicService {
             val service = ServiceList.YouTube
             val playlistUrl = "https://www.youtube.com/playlist?list=$playlistId"
             val playlistInfo = PlaylistInfo.getInfo(service, playlistUrl)
-            
-            val tracks = playlistInfo.relatedItems
-                .filterIsInstance<StreamInfoItem>()
-                .mapNotNull { convertToMusicTrack(it) }
+
+            val tracks = fetchAllPlaylistTracks(
+                playlistId = playlistId,
+                playlistUrl = playlistUrl,
+                playlistInfo = playlistInfo,
+                musicOnly = false
+            )
             
             val totalSeconds = tracks.sumOf { it.duration }
             val durationText = formatTotalDuration(totalSeconds)
@@ -408,6 +416,39 @@ object YouTubeMusicService {
             Log.e(TAG, "Error fetching continuation for $playlistId", e)
             emptyList<MusicTrack>() to null
         }
+    }
+
+    private suspend fun fetchAllPlaylistTracks(
+        playlistId: String,
+        playlistUrl: String,
+        playlistInfo: PlaylistInfo,
+        musicOnly: Boolean
+    ): List<MusicTrack> {
+        return collectPlaylistPages(
+            initialItems = playlistInfo.relatedItems
+                .filterIsInstance<StreamInfoItem>()
+                .let { items ->
+                    if (musicOnly) items.filter { isMusicContent(it) } else items
+                }
+                .mapNotNull { convertToMusicTrack(it) },
+            initialContinuation = playlistInfo.nextPage,
+            maxPages = MAX_PLAYLIST_CONTINUATION_PAGES,
+            fetchPage = { continuation ->
+                val page = PlaylistInfo.getMoreItems(ServiceList.YouTube, playlistUrl, continuation)
+                PlaylistContinuationPage(
+                    items = page.items
+                        .filterIsInstance<StreamInfoItem>()
+                        .let { items ->
+                            if (musicOnly) items.filter { isMusicContent(it) } else items
+                        }
+                        .mapNotNull { convertToMusicTrack(it) },
+                    continuation = page.nextPage
+                )
+            },
+            onPageError = { error ->
+                Log.w(TAG, "Playlist continuation failed for $playlistId; retaining loaded tracks", error)
+            }
+        ).distinctBy { it.videoId }
     }
 
     private fun formatTotalDuration(totalSeconds: Int): String {

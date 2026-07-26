@@ -44,7 +44,6 @@ import io.github.aedev.flow.player.EnhancedMusicPlayerManager
 import io.github.aedev.flow.player.EnhancedPlayerManager
 import io.github.aedev.flow.player.GlobalPlayerState
 import io.github.aedev.flow.player.SleepTimerManager
-import io.github.aedev.flow.ui.components.DonationPromptHost
 import io.github.aedev.flow.ui.components.FloatingBottomNavBar
 import io.github.aedev.flow.ui.components.MusicPlayerBottomSheet
 import io.github.aedev.flow.ui.components.MusicPlayerSheetState
@@ -95,7 +94,6 @@ fun FlowApp(
     val playerViewModel: VideoPlayerViewModel = hiltViewModel(activity!!)
     val playerUiStateResult = playerViewModel.uiState.collectAsStateWithLifecycle()
     val playerUiState by playerUiStateResult
-    val playerState by EnhancedPlayerManager.getInstance().playerState.collectAsStateWithLifecycle()
 
     val preferences = remember { PlayerPreferences(context) }
     val isHomeNavigationEnabled by preferences.homeNavigationEnabled.collectAsState(initial = true)
@@ -269,8 +267,6 @@ fun FlowApp(
         val playerSheetState = rememberPlayerDraggableState()
         val playerVisibleState = remember { mutableStateOf(false) }
         var playerVisible by playerVisibleState
-        var keepMiniOnQueueAutoAdvance by remember { mutableStateOf(false) }
-
         val miniPlayerHeightDp = 80.dp
         val musicPlayerSheetState = rememberMusicPlayerSheetState(
             expandedBound = with(density) { screenHeightPx.toDp() },
@@ -306,12 +302,6 @@ fun FlowApp(
         }
     }
 
-    LaunchedEffect(Unit) {
-        EnhancedPlayerManager.getInstance().queueAutoAdvanceEvent.collect {
-            keepMiniOnQueueAutoAdvance = playerSheetState.currentValue == PlayerSheetValue.Collapsed
-        }
-    }
-
     LaunchedEffect(playerViewModel) {
         playerViewModel.expandPlayerRequest.collect {
             playerVisible = true
@@ -330,22 +320,14 @@ fun FlowApp(
             }
             GlobalPlayerState.setExplicitBackgroundPlaybackActive(false)
             playerVisible = true
-            val isQueueAutoAdvanceInMiniPlayer =
-                keepMiniOnQueueAutoAdvance &&
-                playerState.queueTitle != null &&
-                playerSheetState.currentValue == PlayerSheetValue.Collapsed
-
             if (
                 playerUiState.isRestoredSession ||
-                playerUiState.resumedInMiniPlayer ||
-                isQueueAutoAdvanceInMiniPlayer
+                playerUiState.resumedInMiniPlayer
             ) {
                 playerSheetState.collapse()
             } else {
                 playerSheetState.expand()
             }
-
-            keepMiniOnQueueAutoAdvance = false
         }
     }
     
@@ -733,10 +715,6 @@ fun FlowApp(
             )
     )
 
-    DonationPromptHost(
-        enabled = needsOnboarding == false && !isInPipMode && !playerVisible,
-        onNavigateToDonations = { navController.navigate("donations") }
-    )
   }
 }
 

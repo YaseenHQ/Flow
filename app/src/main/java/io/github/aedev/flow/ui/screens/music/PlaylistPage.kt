@@ -56,6 +56,8 @@ import io.github.aedev.flow.ui.components.MusicQuickActionsSheet
 import io.github.aedev.flow.ui.components.ThumbnailWatchProgress
 import io.github.aedev.flow.ui.components.rememberReorderableLazyListState
 import kotlinx.coroutines.delay
+import io.github.aedev.flow.ui.FlowWindowWidthSizeClass
+import io.github.aedev.flow.ui.flowWindowWidthSizeClass
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -188,7 +190,9 @@ fun PlaylistPage(
         }
     }
 
-    Box(modifier = modifier.fillMaxSize()) {
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val isWidePlaylist = flowWindowWidthSizeClass(maxWidth) != FlowWindowWidthSizeClass.Compact
+        val heroHeight = if (isWidePlaylist) 360.dp else 480.dp
 
         // ── Ambient blurred background (same as music player) ──────────────
         AsyncImage(
@@ -196,7 +200,7 @@ fun PlaylistPage(
             contentDescription = null,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(480.dp)
+                .height(heroHeight)
                 .blur(120.dp),
             alpha = 0.65f,
             contentScale = ContentScale.Crop
@@ -204,7 +208,7 @@ fun PlaylistPage(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(480.dp)
+                .height(heroHeight)
                 .background(
                     Brush.verticalGradient(
                         colors = listOf(
@@ -220,7 +224,7 @@ fun PlaylistPage(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(top = 480.dp)
+                .padding(top = heroHeight)
                 .background(MaterialTheme.colorScheme.background)
         )
 
@@ -283,6 +287,7 @@ fun PlaylistPage(
                             if (!isDownloading) playlistsViewModel.downloadPlaylistTracks(playlistDetails)
                         },
                         onArtistClick = onArtistClick,
+                        isWide = isWidePlaylist,
                         onTitleBottomPositioned = { heroTitleBottomPx = it }
                     )
                 }
@@ -330,7 +335,7 @@ fun PlaylistPage(
                             }
                         }
                     } else if (searchResults.isNotEmpty()) {
-                        itemsIndexed(searchResults, key = { _, track -> track.videoId }) { _, track ->
+                        itemsIndexed(searchResults, key = { index, track -> "${track.videoId}#$index" }) { _, track ->
                             SearchResultTrackRow(
                                 track = track,
                                 isAdded = addedTrackIds.contains(track.videoId),
@@ -500,8 +505,23 @@ private fun PlaylistCenteredHeader(
     onShuffleClick: () -> Unit,
     onDownloadClick: () -> Unit,
     onArtistClick: (String) -> Unit,
+    isWide: Boolean = false,
     onTitleBottomPositioned: (Int) -> Unit = {}
 ) {
+    if (isWide) {
+        PlaylistWideMusicHeader(
+            playlistDetails = playlistDetails,
+            isDownloading = isDownloading,
+            downloadProgress = downloadProgress,
+            onPlayClick = onPlayClick,
+            onShuffleClick = onShuffleClick,
+            onDownloadClick = onDownloadClick,
+            onArtistClick = onArtistClick,
+            onTitleBottomPositioned = onTitleBottomPositioned
+        )
+        return
+    }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -675,6 +695,144 @@ private fun PlaylistCenteredHeader(
         }
 
         Spacer(modifier = Modifier.height(16.dp))
+    }
+}
+
+@Composable
+private fun PlaylistWideMusicHeader(
+    playlistDetails: PlaylistDetails,
+    isDownloading: Boolean,
+    downloadProgress: Float,
+    onPlayClick: () -> Unit,
+    onShuffleClick: () -> Unit,
+    onDownloadClick: () -> Unit,
+    onArtistClick: (String) -> Unit,
+    onTitleBottomPositioned: (Int) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 24.dp, vertical = 24.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(28.dp)
+    ) {
+        Surface(
+            modifier = Modifier
+                .weight(0.36f)
+                .aspectRatio(1f)
+                .clip(RoundedCornerShape(16.dp)),
+            shape = RoundedCornerShape(16.dp),
+            tonalElevation = 0.dp,
+            shadowElevation = 12.dp
+        ) {
+            AsyncImage(
+                model = playlistDetails.thumbnailUrl,
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop
+            )
+        }
+
+        Column(
+            modifier = Modifier
+                .weight(0.64f)
+                .padding(vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = playlistDetails.title,
+                style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.onGloballyPositioned { coordinates ->
+                    onTitleBottomPositioned(
+                        (coordinates.positionInRoot().y + coordinates.size.height).toInt()
+                    )
+                }
+            )
+            Text(
+                text = playlistDetails.author,
+                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = if (playlistDetails.authorId != null) {
+                    Modifier.clickable { onArtistClick(playlistDetails.authorId) }
+                } else {
+                    Modifier
+                }
+            )
+
+            val songCountLabel = playlistDetails.trackCount.takeIf { it > 0 }?.let {
+                stringResource(R.string.songs_count_template, it)
+            }
+            val meta = buildString {
+                songCountLabel?.let { append(it) }
+                playlistDetails.durationText?.let { if (isNotEmpty()) append("  ·  "); append(it) }
+                playlistDetails.dateText?.let { if (isNotEmpty()) append("  ·  "); append(it) }
+            }
+            if (meta.isNotEmpty()) {
+                Text(
+                    text = meta,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            playlistDetails.description?.takeIf { it.isNotBlank() }?.let { description ->
+                Text(
+                    text = description,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Button(
+                    onClick = onPlayClick,
+                    shape = RoundedCornerShape(24.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
+                    )
+                ) {
+                    Icon(Icons.Default.PlayArrow, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(R.string.play_all), fontWeight = FontWeight.Bold)
+                }
+                FilledTonalIconButton(onClick = onShuffleClick) {
+                    Icon(
+                        Icons.Default.Shuffle,
+                        contentDescription = stringResource(R.string.shuffle)
+                    )
+                }
+                Box(contentAlignment = Alignment.Center) {
+                    FilledTonalIconButton(
+                        onClick = onDownloadClick,
+                        enabled = !isDownloading
+                    ) {
+                        Icon(
+                            imageVector = if (isDownloading) Icons.Outlined.Downloading else Icons.Outlined.Download,
+                            contentDescription = stringResource(
+                                if (isDownloading) R.string.ui_downloading_playlist else R.string.download
+                            )
+                        )
+                    }
+                    if (isDownloading) {
+                        CircularProgressIndicator(
+                            progress = { downloadProgress },
+                            modifier = Modifier.size(48.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 

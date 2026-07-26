@@ -1,6 +1,5 @@
 package io.github.aedev.flow.ui.components
 
-import android.content.res.Configuration
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.spring
@@ -45,6 +44,8 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 import io.github.aedev.flow.player.GlobalPlayerState
 import io.github.aedev.flow.player.sanitizeDisplayAspectRatio
+import io.github.aedev.flow.ui.FlowWindowWidthSizeClass
+import io.github.aedev.flow.ui.flowWindowWidthSizeClass
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -294,15 +295,13 @@ fun DraggablePlayerLayout(
     onExpandedPlayerBottomChanged: (Dp) -> Unit = {},
     videoAspectRatio: Float = 16f / 9f,
     expandedPlayerHeightFractionOverride: Float? = null,
+    isFoldableWindow: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val density = LocalDensity.current
     val config  = LocalConfiguration.current
-    val isLandscape = config.orientation == Configuration.ORIENTATION_LANDSCAPE
     val isTablet    = config.smallestScreenWidthDp >= 600
-    val isFoldable  = remember(config) {
-        config.smallestScreenWidthDp in 480..599
-    }
+    val isFoldable  = isFoldableWindow
     val isLargeScreen = isTablet || isFoldable
 
     var playerHeightFraction by remember { mutableFloatStateOf(1f) }
@@ -326,6 +325,8 @@ fun DraggablePlayerLayout(
         BoxWithConstraints(modifier = modifier.fillMaxSize()) {
             val screenWidth  = constraints.maxWidth.toFloat()
             val screenHeight = constraints.maxHeight.toFloat()
+            val windowWidthSizeClass = flowWindowWidthSizeClass(maxWidth)
+            val isLandscape = maxWidth > maxHeight
 
             // 1. Immersive fullscreen
             val showImmersiveFullscreen = state.currentValue == PlayerSheetValue.Expanded &&
@@ -336,9 +337,9 @@ fun DraggablePlayerLayout(
 
             val effectiveMiniScale: Float = when {
                 isTablet -> when {
-                    config.smallestScreenWidthDp >= 840 -> 0.32f
-                    config.smallestScreenWidthDp >= 720 -> 0.35f
-                    else                                -> 0.38f
+                    windowWidthSizeClass == FlowWindowWidthSizeClass.Expanded -> 0.32f
+                    windowWidthSizeClass == FlowWindowWidthSizeClass.Medium -> 0.35f
+                    else -> 0.38f
                 }
                 isFoldable -> 0.42f
                 else       -> miniPlayerScale

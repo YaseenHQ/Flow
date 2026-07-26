@@ -42,6 +42,7 @@ import io.github.aedev.flow.data.local.PlaylistRepository
 import io.github.aedev.flow.data.local.PlayerPreferences
 import io.github.aedev.flow.data.migration.WatchLaterMetadataMigrator
 import io.github.aedev.flow.data.model.Video
+import io.github.aedev.flow.data.model.normalizePlaylistVideos
 import io.github.aedev.flow.data.music.YouTubeMusicService
 import io.github.aedev.flow.player.stream.AudioStreamSelector
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -51,8 +52,11 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -66,6 +70,7 @@ import android.content.Context
 import android.widget.Toast
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.sync.withLock
 import androidx.compose.foundation.lazy.items
 import io.github.aedev.flow.ui.components.rememberFlowSheetState
 import io.github.aedev.flow.ui.components.rememberDateDisplaySettings
@@ -77,6 +82,8 @@ import io.github.aedev.flow.ui.components.ReorderHandle
 import io.github.aedev.flow.ui.components.ThumbnailWatchProgress
 import io.github.aedev.flow.ui.components.rememberReorderableLazyListState
 import io.github.aedev.flow.utils.formatYouTubeRelativeTime
+import io.github.aedev.flow.ui.FlowWindowWidthSizeClass
+import io.github.aedev.flow.ui.flowWindowWidthSizeClass
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
@@ -117,9 +124,17 @@ fun PlaylistDetailScreen(
     var topBarBottomPx by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(uiState.videos, sortOrder) {
-        displayVideos = uiState.videos.sortedForPlaylist(sortOrder)
-        selectedIds = selectedIds.intersect(uiState.videos.map { it.id }.toSet())
-        if (uiState.videos.isEmpty()) exitSelection()
+        val videos = uiState.videos
+        val order = sortOrder
+        val sortedVideos = withContext(Dispatchers.Default) {
+            videos.sortedForPlaylist(order)
+        }
+        // A refresh and a sort change can arrive back-to-back. LaunchedEffect cancels the older
+        // computation, and this check prevents stale work from being applied after that cancel.
+        currentCoroutineContext().ensureActive()
+        displayVideos = sortedVideos
+        selectedIds = selectedIds.intersect(videos.asSequence().map { it.id }.toSet())
+        if (videos.isEmpty()) exitSelection()
     }
 
     val reorderState = rememberReorderableLazyListState(
@@ -141,7 +156,9 @@ fun PlaylistDetailScreen(
 
     BackHandler(enabled = inSelectionMode) { exitSelection() }
 
-    Box(modifier = modifier.fillMaxSize()) {
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val isWidePlaylist = flowWindowWidthSizeClass(maxWidth) != FlowWindowWidthSizeClass.Compact
+        val heroHeight = if (isWidePlaylist) 300.dp else 420.dp
         val heroThumbnail = displayVideos.firstOrNull()?.thumbnailUrl ?: uiState.thumbnailUrl
         val showCollapsedTopBarTitle by remember {
             derivedStateOf {
@@ -155,7 +172,7 @@ fun PlaylistDetailScreen(
                 contentDescription = null,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(420.dp)
+                    .height(heroHeight)
                     .blur(90.dp),
                 alpha = 0.55f,
                 contentScale = ContentScale.Crop
@@ -164,7 +181,7 @@ fun PlaylistDetailScreen(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(420.dp)
+                .height(heroHeight)
                 .background(
                     Brush.verticalGradient(
                         colors = listOf(
@@ -179,7 +196,7 @@ fun PlaylistDetailScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(top = 420.dp)
+                .padding(top = heroHeight)
                 .background(MaterialTheme.colorScheme.background)
         )
 
@@ -239,7 +256,29 @@ fun PlaylistDetailScreen(
                 contentPadding = PaddingValues(bottom = 16.dp)
             ) {
                 item {
-                    Column {
+                    val onPlayAll = {
+                        if (displayVideos.isNotEmpty()) onPlayPlaylist(displayVideos, 0)
+                    }
+                    val onShuffle = {
+                        val shuffled = displayVideos.shuffled()
+                        if (shuffled.isNotEmpty()) onPlayPlaylist(shuffled, 0)
+                    }
+                    if (isWidePlaylist) {
+                        PlaylistWideHeader(
+                            name = uiState.playlistName,
+                            description = uiState.description,
+                            videoCount = uiState.videos.size,
+                            thumbnailUrl = heroThumbnail,
+                            isPrivate = uiState.isPrivate,
+                            onPlayAll = onPlayAll,
+                            onShuffle = onShuffle,
+                            onDownloadAll = { showDownloadAllDialog = true },
+                            isDownloading = isDownloadingPlaylist,
+                            downloadProgress = playlistDownloadProgress,
+                            currentDownloadingTitle = currentDownloadingTitle,
+                            onTitleBottomPositioned = { heroTitleBottomPx = it }
+                        )
+                    } else {
                         PlaylistHeader(
                             name = uiState.playlistName,
                             description = uiState.description,
@@ -247,25 +286,20 @@ fun PlaylistDetailScreen(
                             thumbnailUrl = heroThumbnail,
                             isPrivate = uiState.isPrivate,
                             isWatchLater = uiState.isWatchLater,
-                            onPlayAll = {
-                                if (displayVideos.isNotEmpty()) onPlayPlaylist(displayVideos, 0)
-                            },
-                            onShuffle = {
-                                val shuffled = displayVideos.shuffled()
-                                if (shuffled.isNotEmpty()) onPlayPlaylist(shuffled, 0)
-                            },
+                            onPlayAll = onPlayAll,
+                            onShuffle = onShuffle,
                             onDownloadAll = { showDownloadAllDialog = true },
                             isDownloading = isDownloadingPlaylist,
                             downloadProgress = playlistDownloadProgress,
                             currentDownloadingTitle = currentDownloadingTitle,
                             onTitleBottomPositioned = { heroTitleBottomPx = it }
                         )
-                        PlaylistSortButton(
-                            sortOrder = sortOrder,
-                            onClick = { showSortSheet = true },
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
-                        )
                     }
+                    PlaylistSortButton(
+                        sortOrder = sortOrder,
+                        onClick = { showSortSheet = true },
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                    )
                 }
 
                 if (displayVideos.isEmpty()) {
@@ -278,7 +312,7 @@ fun PlaylistDetailScreen(
                 } else {
                     itemsIndexed(
                         items = displayVideos,
-                        key = { _, video -> video.id }
+                        key = { index, video -> "${video.id}#$index" }
                     ) { index, video ->
                         val isSelected = video.id in selectedIds
                         PlaylistVideoItem(
@@ -561,6 +595,157 @@ private fun PlaylistDetailTopBar(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlaylistWideHeader(
+    name: String,
+    description: String,
+    videoCount: Int,
+    thumbnailUrl: String,
+    isPrivate: Boolean,
+    onPlayAll: () -> Unit,
+    onShuffle: () -> Unit,
+    onDownloadAll: () -> Unit,
+    isDownloading: Boolean,
+    downloadProgress: Float,
+    currentDownloadingTitle: String?,
+    onTitleBottomPositioned: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 24.dp, vertical = 20.dp),
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(24.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .weight(0.34f)
+                .aspectRatio(16f / 9f)
+                .clip(RoundedCornerShape(16.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+        ) {
+            if (thumbnailUrl.isNotEmpty()) {
+                AsyncImage(
+                    model = thumbnailUrl,
+                    contentDescription = null,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Default.PlaylistPlay,
+                    contentDescription = null,
+                    modifier = Modifier
+                        .size(56.dp)
+                        .align(Alignment.Center),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .weight(0.66f)
+                .padding(top = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = name,
+                modifier = Modifier.onGloballyPositioned { coordinates ->
+                    onTitleBottomPositioned(
+                        (coordinates.positionInRoot().y + coordinates.size.height).toInt()
+                    )
+                },
+                style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = stringResource(
+                    if (isPrivate) R.string.playlist_metadata_private_template
+                    else R.string.playlist_metadata_public_template,
+                    videoCount
+                ),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            if (description.isNotBlank()) {
+                Text(
+                    text = description,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Button(
+                    onClick = onPlayAll,
+                    shape = RoundedCornerShape(24.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
+                    )
+                ) {
+                    Icon(Icons.Default.PlayArrow, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(R.string.play_all), fontWeight = FontWeight.Bold)
+                }
+                FilledTonalIconButton(onClick = onShuffle) {
+                    Icon(
+                        Icons.Default.Shuffle,
+                        contentDescription = stringResource(R.string.shuffle)
+                    )
+                }
+                Box(contentAlignment = Alignment.Center) {
+                    FilledTonalIconButton(
+                        onClick = onDownloadAll,
+                        enabled = !isDownloading
+                    ) {
+                        Icon(
+                            imageVector = if (isDownloading) Icons.Default.Downloading else Icons.Default.ArrowDownward,
+                            contentDescription = if (isDownloading) {
+                                stringResource(R.string.ui_downloading_playlist)
+                            } else {
+                                stringResource(R.string.download_all)
+                            }
+                        )
+                    }
+                    if (isDownloading) {
+                        CircularProgressIndicator(
+                            progress = { downloadProgress },
+                            modifier = Modifier.size(48.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            }
+            AnimatedVisibility(
+                visible = isDownloading && currentDownloadingTitle != null,
+                enter = fadeIn(),
+                exit = fadeOut()
+            ) {
+                Text(
+                    text = stringResource(
+                        R.string.notification_downloading,
+                        currentDownloadingTitle.orEmpty()
+                    ),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
     }
@@ -1114,14 +1299,38 @@ enum class PlaylistSortOrder(val storageValue: String, val labelRes: Int) {
     }
 }
 
-private fun List<Video>.sortedForPlaylist(sortOrder: PlaylistSortOrder): List<Video> {
+private data class PlaylistSortCandidate(
+    val originalIndex: Int,
+    val video: Video,
+    val sortValue: Long
+)
+
+internal fun List<Video>.sortedForPlaylist(
+    sortOrder: PlaylistSortOrder,
+    now: Long = System.currentTimeMillis()
+): List<Video> {
     return when (sortOrder) {
         PlaylistSortOrder.MANUAL,
         PlaylistSortOrder.DATE_ADDED_NEWEST -> this
         PlaylistSortOrder.DATE_ADDED_OLDEST -> asReversed()
-        PlaylistSortOrder.MOST_POPULAR -> sortedByDescending { it.viewCount }
-        PlaylistSortOrder.DATE_PUBLISHED_NEWEST -> sortedByDescending { it.effectivePlaylistUploadTimestamp() }
-        PlaylistSortOrder.DATE_PUBLISHED_OLDEST -> sortedBy { it.effectivePlaylistUploadTimestamp() }
+        PlaylistSortOrder.MOST_POPULAR -> mapIndexed { index, video ->
+            PlaylistSortCandidate(index, video, video.viewCount)
+        }.sortedWith(
+            compareByDescending<PlaylistSortCandidate> { it.sortValue }
+                .thenBy { it.originalIndex }
+        ).map { it.video }
+        PlaylistSortOrder.DATE_PUBLISHED_NEWEST -> mapIndexed { index, video ->
+            PlaylistSortCandidate(index, video, video.effectivePlaylistUploadTimestamp(now))
+        }.sortedWith(
+            compareByDescending<PlaylistSortCandidate> { it.sortValue }
+                .thenBy { it.originalIndex }
+        ).map { it.video }
+        PlaylistSortOrder.DATE_PUBLISHED_OLDEST -> mapIndexed { index, video ->
+            PlaylistSortCandidate(index, video, video.effectivePlaylistUploadTimestamp(now))
+        }.sortedWith(
+            compareBy<PlaylistSortCandidate> { it.sortValue }
+                .thenBy { it.originalIndex }
+        ).map { it.video }
     }
 }
 
@@ -1299,6 +1508,15 @@ class PlaylistDetailViewModel @Inject constructor(
     private val _uiState = MutableStateFlow(UiState())
     val uiState: StateFlow<UiState> = _uiState.asStateFlow()
 
+    private val playlistMutationMutex = Mutex()
+    private var playlistMutationVersion = 0L
+
+    private suspend fun <T> runPlaylistMutation(block: suspend () -> T): T =
+        playlistMutationMutex.withLock {
+            playlistMutationVersion++
+            block()
+        }
+
     val sortOrder: StateFlow<PlaylistSortOrder> =
         playerPreferences.playlistSortOrder
             .map { PlaylistSortOrder.fromStorageValue(it) }
@@ -1468,15 +1686,21 @@ class PlaylistDetailViewModel @Inject constructor(
      */
     private fun refreshSavedPlaylist() {
         viewModelScope.launch {
+            val refreshVersion = playlistMutationVersion
             try {
                 val details = youTubeRepository.getPlaylistDetails(playlistId) ?: return@launch
-                repository.syncSavedPlaylistVideos(playlistId, details.videos)
-                _uiState.update { state ->
-                    state.copy(
-                        playlistName = details.name.ifBlank { state.playlistName },
-                        description = (details.description ?: "").ifBlank { state.description },
-                        thumbnailUrl = details.thumbnailUrl.ifBlank { state.thumbnailUrl }
-                    )
+                playlistMutationMutex.withLock {
+                    // Do not let an older network response overwrite a local mutation that
+                    // completed while the refresh was in flight.
+                    if (playlistMutationVersion != refreshVersion) return@withLock
+                    repository.syncSavedPlaylistVideos(playlistId, details.videos)
+                    _uiState.update { state ->
+                        state.copy(
+                            playlistName = details.name.ifBlank { state.playlistName },
+                            description = (details.description ?: "").ifBlank { state.description },
+                            thumbnailUrl = details.thumbnailUrl.ifBlank { state.thumbnailUrl }
+                        )
+                    }
                 }
             } catch (e: Exception) {
                 android.util.Log.w("PlaylistDetailVM", "Saved playlist refresh failed", e)
@@ -1499,17 +1723,18 @@ class PlaylistDetailViewModel @Inject constructor(
                 }
                 var migrationStarted = false
                 repository.getVideoOnlyWatchLaterFlow().collect { videos ->
+                    val normalizedVideos = videos.normalizePlaylistVideos()
                     _uiState.update {
                         it.copy(
-                            videos = videos,
-                            thumbnailUrl = videos.firstOrNull()?.thumbnailUrl.orEmpty()
+                            videos = normalizedVideos,
+                            thumbnailUrl = normalizedVideos.firstOrNull()?.thumbnailUrl.orEmpty()
                         )
                     }
-                    if (!migrationStarted && videos.isNotEmpty()) {
+                    if (!migrationStarted && normalizedVideos.isNotEmpty()) {
                         migrationStarted = true
-                        viewModelScope.launch { watchLaterMetadataMigrator.migrate(videos) }
+                        viewModelScope.launch { watchLaterMetadataMigrator.migrate(normalizedVideos) }
                     }
-                    val stubs = videos.filter { it.title.isEmpty() }.take(50)
+                    val stubs = normalizedVideos.filter { it.title.isEmpty() }.take(50)
                     if (stubs.isNotEmpty()) {
                         enrichMetadata(stubs)
                     }
@@ -1534,8 +1759,9 @@ class PlaylistDetailViewModel @Inject constructor(
                     refreshSavedPlaylist()
                 }
                 repository.getPlaylistVideosWithAddedAtFlow(playlistId).collect { videos ->
-                    _uiState.update { it.copy(videos = videos) }
-                    val stubs = videos.filter { it.title.isEmpty() }.take(50)
+                    val normalizedVideos = videos.normalizePlaylistVideos()
+                    _uiState.update { it.copy(videos = normalizedVideos) }
+                    val stubs = normalizedVideos.filter { it.title.isEmpty() }.take(50)
                     if (stubs.isNotEmpty()) {
                         enrichMetadata(stubs)
                     }
@@ -1549,7 +1775,7 @@ class PlaylistDetailViewModel @Inject constructor(
                             playlistName = details.name,
                             description = details.description ?: "",
                             isPrivate = false,
-                            videos = details.videos,
+                            videos = details.videos.normalizePlaylistVideos(),
                             thumbnailUrl = details.thumbnailUrl,
                             isLocalPlaylist = false,
                             isSaved = false,
@@ -1571,7 +1797,7 @@ class PlaylistDetailViewModel @Inject constructor(
                                     uploadDate = "",
                                     isMusic = true
                                 )
-                            }
+                            }.normalizePlaylistVideos()
                             _uiState.update { it.copy(
                                 playlistName = musicDetails.title,
                                 description = musicDetails.description ?: "",
@@ -1593,80 +1819,108 @@ class PlaylistDetailViewModel @Inject constructor(
 
     fun saveToLibrary() {
         viewModelScope.launch {
-            val state = _uiState.value
-            repository.saveExternalVideoPlaylist(
-                id = playlistId,
-                name = state.playlistName,
-                description = state.description,
-                thumbnailUrl = state.thumbnailUrl.ifEmpty {
-                    state.videos.firstOrNull()?.thumbnailUrl ?: ""
-                }
-            )
-            state.videos.forEachIndexed { index, video ->
-                repository.addVideoToPlaylist(playlistId, video)
+            runPlaylistMutation {
+                val state = _uiState.value
+                repository.saveExternalVideoPlaylistWithVideos(
+                    id = playlistId,
+                    name = state.playlistName,
+                    description = state.description,
+                    thumbnailUrl = state.thumbnailUrl.ifEmpty {
+                        state.videos.firstOrNull()?.thumbnailUrl ?: ""
+                    },
+                    videos = state.videos
+                )
+                _uiState.update { it.copy(isLocalPlaylist = true, isSaved = true) }
             }
-            _uiState.update { it.copy(isLocalPlaylist = true, isSaved = true) }
             android.widget.Toast.makeText(context, context.getString(R.string.ui_playlist_saved_to_library), android.widget.Toast.LENGTH_SHORT).show()
         }
     }
 
     fun unsaveFromLibrary() {
         viewModelScope.launch {
-            repository.unsaveExternalPlaylist(playlistId)
-            _uiState.update { it.copy(isLocalPlaylist = false, isSaved = false) }
+            runPlaylistMutation {
+                repository.unsaveExternalPlaylist(playlistId)
+                _uiState.update { it.copy(isLocalPlaylist = false, isSaved = false) }
+            }
             android.widget.Toast.makeText(context, context.getString(R.string.ui_playlist_removed_from_library), android.widget.Toast.LENGTH_SHORT).show()
         }
     }
 
     fun removeVideo(videoId: String) {
         viewModelScope.launch {
-            repository.removeVideoFromPlaylist(playlistId, videoId)
+            runPlaylistMutation {
+                repository.removeVideoFromPlaylist(playlistId, videoId)
+            }
         }
     }
 
     fun removeVideos(videoIds: Set<String>) {
         if (videoIds.isEmpty()) return
         viewModelScope.launch {
-            videoIds.forEach { videoId ->
-                repository.removeVideoFromPlaylist(playlistId, videoId)
+            runPlaylistMutation {
+                videoIds.forEach { videoId ->
+                    repository.removeVideoFromPlaylist(playlistId, videoId)
+                }
             }
         }
     }
 
     fun reorderVideos(orderedVideoIds: List<String>) {
         viewModelScope.launch {
-            repository.reorderVideosInPlaylist(playlistId, orderedVideoIds)
+            runPlaylistMutation {
+                repository.reorderVideosInPlaylist(playlistId, orderedVideoIds)
+            }
         }
     }
 
     fun updatePlaylist(name: String, description: String) {
         viewModelScope.launch {
-            val currentInfo = repository.getPlaylistInfo(playlistId) ?: return@launch
-            val videos = _uiState.value.videos
-            repository.deletePlaylist(playlistId)
-            repository.createPlaylist(playlistId, name, description, _uiState.value.isPrivate)
-            // Re-add all videos
-            videos.forEach { video ->
-                repository.addVideoToPlaylist(playlistId, video)
+            runPlaylistMutation {
+                if (rewritePlaylist(name, description, _uiState.value.isPrivate)) {
+                    _uiState.update {
+                        it.copy(
+                            playlistName = name,
+                            description = description
+                        )
+                    }
+                }
             }
-            _uiState.update { it.copy(
-                playlistName = name,
-                description = description
-            )}
         }
     }
 
     fun togglePrivacy() {
         viewModelScope.launch {
-            val newPrivacy = !_uiState.value.isPrivate
-            updatePlaylist(_uiState.value.playlistName, _uiState.value.description)
-            _uiState.update { it.copy(isPrivate = newPrivacy) }
+            runPlaylistMutation {
+                val state = _uiState.value
+                val newPrivacy = !state.isPrivate
+                if (rewritePlaylist(state.playlistName, state.description, newPrivacy)) {
+                    _uiState.update { it.copy(isPrivate = newPrivacy) }
+                }
+            }
         }
+    }
+
+    private suspend fun rewritePlaylist(
+        name: String,
+        description: String,
+        isPrivate: Boolean
+    ): Boolean {
+        if (repository.getPlaylistInfo(playlistId) == null) return false
+        repository.replacePlaylist(
+            playlistId = playlistId,
+            name = name,
+            description = description,
+            isPrivate = isPrivate,
+            videos = _uiState.value.videos
+        )
+        return true
     }
 
     fun deletePlaylist() {
         viewModelScope.launch {
-            repository.deletePlaylist(playlistId)
+            runPlaylistMutation {
+                repository.deletePlaylist(playlistId)
+            }
         }
     }
 
@@ -1679,21 +1933,23 @@ class PlaylistDetailViewModel @Inject constructor(
 
     fun mergeIntoPlaylist(targetPlaylistId: String) {
         viewModelScope.launch {
-            _isMerging.value = true
-            val videos = _uiState.value.videos
-            try {
-                repository.addVideosToPlaylist(targetPlaylistId, videos)
-                val targetInfo = repository.getPlaylistInfo(targetPlaylistId)
-                Toast.makeText(
-                    context,
-                    context.getString(R.string.merge_playlist_success, videos.size, targetInfo?.name ?: ""),
-                    Toast.LENGTH_SHORT
-                ).show()
-            } catch (e: Exception) {
-                android.util.Log.e("PlaylistDetailVM", "Failed to merge playlist", e)
-                Toast.makeText(context, context.getString(R.string.toast_failed_to_merge_playlist), Toast.LENGTH_SHORT).show()
-            } finally {
-                _isMerging.value = false
+            runPlaylistMutation {
+                _isMerging.value = true
+                val videos = _uiState.value.videos
+                try {
+                    repository.addVideosToPlaylist(targetPlaylistId, videos)
+                    val targetInfo = repository.getPlaylistInfo(targetPlaylistId)
+                    Toast.makeText(
+                        context,
+                        context.getString(R.string.merge_playlist_success, videos.size, targetInfo?.name ?: ""),
+                        Toast.LENGTH_SHORT
+                    ).show()
+                } catch (e: Exception) {
+                    android.util.Log.e("PlaylistDetailVM", "Failed to merge playlist", e)
+                    Toast.makeText(context, context.getString(R.string.toast_failed_to_merge_playlist), Toast.LENGTH_SHORT).show()
+                } finally {
+                    _isMerging.value = false
+                }
             }
         }
     }

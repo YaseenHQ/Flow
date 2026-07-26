@@ -9,6 +9,11 @@ plugins {
     id("org.jetbrains.kotlin.plugin.serialization")
 }
 
+// Flow+ uses its own semantic version line and a separate Android version-code range
+// so releases cannot be confused with upstream Flow builds.
+val flowPlusVersionName = providers.gradleProperty("flowPlusVersionName").orElse("1.0.0")
+val flowPlusVersionCode = providers.gradleProperty("flowPlusVersionCode").map { it.toInt() }.orElse(10_000)
+
 android {
     namespace = "io.github.aedev.flow"
     compileSdk = 35
@@ -17,8 +22,8 @@ android {
         applicationId = "io.github.aedev.flow"
         minSdk = 26
         targetSdk = 34
-        versionCode = 17
-        versionName = "2.2.0"
+        versionCode = flowPlusVersionCode.get()
+        versionName = flowPlusVersionName.get()
 
         testInstrumentationRunner = "io.github.aedev.flow.HiltTestRunner"
         vectorDrawables {
@@ -170,6 +175,7 @@ dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.core.splashscreen)
     implementation(libs.androidx.activity.compose)
+    implementation(libs.androidx.window)
     
     // --- Compose (Using BOM is best practice) ---
     implementation(platform(libs.androidx.compose.bom)) 

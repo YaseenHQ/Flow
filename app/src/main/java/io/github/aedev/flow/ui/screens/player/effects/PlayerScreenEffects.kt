@@ -24,6 +24,7 @@ import io.github.aedev.flow.player.state.EnhancedPlayerState
 import io.github.aedev.flow.ui.screens.player.VideoPlayerUiState
 import io.github.aedev.flow.ui.screens.player.VideoPlayerViewModel
 import io.github.aedev.flow.ui.screens.player.state.PlayerScreenState
+import io.github.aedev.flow.ui.shouldAutoFullscreenOnRotation
 import kotlinx.coroutines.delay
 import android.view.OrientationEventListener
 import android.widget.Toast
@@ -488,7 +489,8 @@ fun FullscreenEffect(
     lifecycleOwner: LifecycleOwner,
     fullscreenBrightnessLevel: Float? = null,
     suppressFullscreenRequest: Boolean = false,
-    isPortrait: Boolean = false
+    isPortrait: Boolean = false,
+    isAdaptiveLargeScreen: Boolean = false
 ) {
     var resumeTrigger by remember { mutableIntStateOf(0) }
     var forcePortraitLock by remember { mutableStateOf(false) }
@@ -506,12 +508,18 @@ fun FullscreenEffect(
             if (suppressFullscreenRequest && isFullscreen) return@let
             if (isFullscreen) {
                 forcePortraitLock = false
-                val orientation = when {
-                    isPortrait -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-                    videoAspectRatio < 1f -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
-                    else -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                if (isAdaptiveLargeScreen) {
+                    // Large windows stay in their current orientation. A portrait
+                    // lock here makes non-rotating tablets render a narrow letterbox.
+                    act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                } else {
+                    val orientation = when {
+                        isPortrait -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                        videoAspectRatio < 1f -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                        else -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                    }
+                    act.requestedOrientation = orientation
                 }
-                act.requestedOrientation = orientation
 
                 WindowCompat.setDecorFitsSystemWindows(act.window, false)
                 val insetsController = WindowCompat.getInsetsController(act.window, act.window.decorView)
@@ -537,7 +545,7 @@ fun FullscreenEffect(
                     ) == 1
                 } catch (e: Exception) { false }
 
-                if (cfgLandscape && autoRotateOn) {
+                if (!isAdaptiveLargeScreen && cfgLandscape && autoRotateOn) {
                     act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
                     forcePortraitLock = true
                 } else {
@@ -836,6 +844,7 @@ fun OrientationListenerEffect(
     isFullscreen: Boolean,
     videoAspectRatio: Float = 16f / 9f,
     isPortraitFullscreen: Boolean = false,
+    isAdaptiveLargeScreen: Boolean = false,
     onEnterFullscreen: () -> Unit,
     onExitFullscreen: () -> Unit
 ) {
@@ -873,7 +882,7 @@ fun OrientationListenerEffect(
         onDispose { listener.disable() }
     }
 
-    LaunchedEffect(physicalOrientation, isExpanded) {
+    LaunchedEffect(physicalOrientation, isExpanded, isAdaptiveLargeScreen) {
         delay(150)
         
         if (physicalOrientation == -1) return@LaunchedEffect
@@ -882,9 +891,25 @@ fun OrientationListenerEffect(
 
         if (currentIsPortraitFullscreen) return@LaunchedEffect
 
-        if (physicalOrientation == 1 && isExpanded && !currentIsFullscreen && !isVerticalVideo) {
+        val shouldAutoFullscreen = shouldAutoFullscreenOnRotation(
+            smallestScreenWidthDp = context.resources.configuration.smallestScreenWidthDp,
+            isAdaptiveLargeScreen = isAdaptiveLargeScreen
+        )
+
+        if (
+            physicalOrientation == 1 &&
+            isExpanded &&
+            shouldAutoFullscreen &&
+            !currentIsFullscreen &&
+            !isVerticalVideo
+        ) {
             currentEnter()
-        } else if (physicalOrientation == 0 && currentIsFullscreen && !isVerticalVideo) {
+        } else if (
+            physicalOrientation == 0 &&
+            currentIsFullscreen &&
+            shouldAutoFullscreen &&
+            !isVerticalVideo
+        ) {
             currentExit()
         }
     }

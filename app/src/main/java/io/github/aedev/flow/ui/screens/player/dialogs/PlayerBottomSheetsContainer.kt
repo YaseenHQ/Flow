@@ -52,6 +52,8 @@ fun PlayerBottomSheetsContainer(
     onLoadReplies: (Comment) -> Unit = {},
     onLoadMoreReplies: (Comment) -> Unit = {},
     onNavigateToChannel: ((String) -> Unit)? = null,
+    renderCommentsSheet: Boolean = true,
+    renderDescriptionSheet: Boolean = true,
     renderChaptersSheet: Boolean = true,
     renderSleepTimerSheet: Boolean = true,
     onMediaSheetProgressChange: (Float) -> Unit = {}
@@ -120,7 +122,7 @@ fun PlayerBottomSheetsContainer(
     }
 
     // Comments Bottom Sheet
-    if (screenState.showCommentsSheet && commentsEnabled) {
+    if (screenState.showCommentsSheet && commentsEnabled && renderCommentsSheet) {
         FlowCommentsBottomSheet(
             comments = sortedComments,
             isLoading = isLoadingComments,
@@ -157,7 +159,7 @@ fun PlayerBottomSheetsContainer(
     }
 
     // Description Bottom Sheet
-    if (screenState.showDescriptionSheet) {
+    if (screenState.showDescriptionSheet && renderDescriptionSheet) {
         val currentVideo = remember(uiState.streamInfo, video) {
             val streamInfo = uiState.streamInfo
             if (streamInfo != null) {

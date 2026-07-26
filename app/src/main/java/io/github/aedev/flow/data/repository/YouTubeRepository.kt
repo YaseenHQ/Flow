@@ -1,6 +1,7 @@
 package io.github.aedev.flow.data.repository
 
 import io.github.aedev.flow.data.model.Video
+import io.github.aedev.flow.data.model.normalizePlaylistVideos
 import io.github.aedev.flow.data.model.VideoCollaborator
 import io.github.aedev.flow.utils.PerformanceDispatcher
 import android.util.Log
@@ -28,6 +29,8 @@ import io.github.aedev.flow.data.local.PlayerPreferences
 import io.github.aedev.flow.innertube.YouTube
 import io.github.aedev.flow.innertube.models.SongItem
 import io.github.aedev.flow.innertube.models.response.WatchMetadataResponse
+import io.github.aedev.flow.data.paging.PlaylistContinuationPage
+import io.github.aedev.flow.data.paging.collectPlaylistPages
 import io.github.aedev.flow.utils.avatarImageIdentityKey
 import io.github.aedev.flow.utils.distinctBestImageUrls
 import io.github.aedev.flow.utils.ThumbnailUrlResolver
@@ -46,6 +49,7 @@ class YouTubeRepository @Inject constructor(
     private val HOME_SUBS_MIN_CHANNELS = 10
     private val HOME_SUBS_MEDIUM_CHANNELS = 14
     private val HOME_SUBS_MAX_CHANNELS = 18
+    private val MAX_PLAYLIST_CONTINUATION_PAGES = 100
     private val service = ServiceList.YouTube
 
     // Cache for channel avatar URLs to avoid redundant network calls
@@ -958,50 +962,60 @@ class YouTubeRepository @Inject constructor(
      * Fetch playlist details
      */
     suspend fun getPlaylistDetails(playlistId: String): io.github.aedev.flow.data.model.Playlist? = withContext(Dispatchers.IO) {
-        try {
-            val playlistUrl = "https://www.youtube.com/playlist?list=$playlistId"
-            val playlistInfo = org.schabi.newpipe.extractor.playlist.PlaylistInfo.getInfo(service, playlistUrl)
-
-            val allVideos = mutableListOf<Video>()
-            allVideos += playlistInfo.relatedItems
-                .filterIsInstance<StreamInfoItem>()
-                .map { it.toVideo() }
-
-            var nextPage = playlistInfo.nextPage
-            while (nextPage != null) {
-                val page = org.schabi.newpipe.extractor.playlist.PlaylistInfo
-                    .getMoreItems(service, playlistUrl, nextPage)
-                allVideos += page.items
-                    .filterIsInstance<StreamInfoItem>()
-                    .map { it.toVideo() }
-                nextPage = page.nextPage
-            }
-
-            val innertubeVideos = fetchInnertubePlaylistVideos(playlistId)
-            val playlistVideos = if (innertubeVideos.size > allVideos.size) {
-                val knownIds = allVideos.mapTo(HashSet()) { it.id }
-                allVideos + innertubeVideos.filter { it.id !in knownIds }
-            } else {
-                allVideos
-            }
-
-            val bestThumbnail = playlistInfo.thumbnails
-                .sortedByDescending { it.height }
-                .firstOrNull()?.url ?: playlistVideos.firstOrNull()?.thumbnailUrl ?: ""
-
-            io.github.aedev.flow.data.model.Playlist(
-                id = playlistId,
-                name = playlistInfo.name ?: "Unknown Playlist",
-                thumbnailUrl = bestThumbnail,
-                videoCount = playlistVideos.size,
-                description = playlistInfo.description?.content ?: "",
-                videos = playlistVideos,
-                isLocal = false
-            )
+        val playlistUrl = "https://www.youtube.com/playlist?list=$playlistId"
+        val playlistInfo = try {
+            org.schabi.newpipe.extractor.playlist.PlaylistInfo.getInfo(service, playlistUrl)
         } catch (e: Exception) {
-            Log.w(TAG, "${e::class.simpleName}: ${e.message}")
-            null
+            Log.w(TAG, "Unable to load playlist metadata for $playlistId", e)
+            return@withContext null
         }
+
+        val newPipeVideos = collectPlaylistPages(
+            initialItems = playlistInfo.relatedItems
+                .filterIsInstance<StreamInfoItem>()
+                .map { it.toVideo() },
+            initialContinuation = playlistInfo.nextPage,
+            maxPages = MAX_PLAYLIST_CONTINUATION_PAGES,
+            fetchPage = { continuation ->
+                val page = org.schabi.newpipe.extractor.playlist.PlaylistInfo
+                    .getMoreItems(service, playlistUrl, continuation)
+                PlaylistContinuationPage(
+                    items = page.items
+                        .filterIsInstance<StreamInfoItem>()
+                        .map { it.toVideo() },
+                    continuation = page.nextPage
+                )
+            },
+            onPageError = { error ->
+                Log.w(TAG, "Playlist continuation failed for $playlistId; retaining loaded items", error)
+            }
+        )
+
+        val innertubeVideos = fetchInnertubePlaylistVideos(playlistId)
+        val playlistVideos = (newPipeVideos + innertubeVideos)
+            // Continuation pages and the two fetch paths can overlap. A playlist has one
+            // logical row per video in Flow, so normalize before exposing it to Compose/Room.
+            .normalizePlaylistVideos()
+
+        Log.d(
+            TAG,
+            "Playlist $playlistId loaded ${playlistVideos.size} videos " +
+                "(newpipe=${newPipeVideos.size}, innertube=${innertubeVideos.size})"
+        )
+
+        val bestThumbnail = playlistInfo.thumbnails
+            .sortedByDescending { it.height }
+            .firstOrNull()?.url ?: playlistVideos.firstOrNull()?.thumbnailUrl ?: ""
+
+        io.github.aedev.flow.data.model.Playlist(
+            id = playlistId,
+            name = playlistInfo.name ?: "Unknown Playlist",
+            thumbnailUrl = bestThumbnail,
+            videoCount = playlistVideos.size,
+            description = playlistInfo.description?.content ?: "",
+            videos = playlistVideos,
+            isLocal = false
+        )
     }
 
     /**
@@ -1118,28 +1132,26 @@ class YouTubeRepository @Inject constructor(
     }
 
     private suspend fun fetchInnertubePlaylistVideos(
-        playlistId: String,
-        maxContinuationPages: Int = 30
+        playlistId: String
     ): List<Video> {
         return try {
             val firstPage = YouTube.playlist(playlistId).getOrNull() ?: return emptyList()
-            val songs = mutableListOf<SongItem>()
-            val seenContinuations = mutableSetOf<String>()
-
-            songs += firstPage.songs
-            var continuation = firstPage.songsContinuation ?: firstPage.continuation
-            var requestCount = 0
-
-            while (continuation != null && requestCount < maxContinuationPages) {
-                if (!seenContinuations.add(continuation)) break
-                val page = YouTube.playlistContinuation(continuation).getOrNull() ?: break
-                if (page.songs.isEmpty() && page.continuation == null) break
-                songs += page.songs
-                continuation = page.continuation
-                requestCount++
-            }
-
-            songs.map { it.toPlaylistVideo() }
+            collectPlaylistPages(
+                initialItems = firstPage.songs,
+                initialContinuation = firstPage.songsContinuation ?: firstPage.continuation,
+                maxPages = MAX_PLAYLIST_CONTINUATION_PAGES,
+                fetchPage = { continuation ->
+                    YouTube.playlistContinuation(continuation).getOrNull()?.let { page ->
+                        PlaylistContinuationPage(
+                            items = page.songs,
+                            continuation = page.continuation
+                        )
+                    }
+                }
+            ).asSequence()
+                .map { it.toPlaylistVideo() }
+                .toList()
+                .normalizePlaylistVideos()
         } catch (e: Exception) {
             Log.w(TAG, "Innertube playlist fallback failed for $playlistId: ${e.message}")
             emptyList()

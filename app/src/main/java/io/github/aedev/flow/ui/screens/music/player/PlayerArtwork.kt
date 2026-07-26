@@ -9,11 +9,16 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -41,6 +46,22 @@ fun PlayerArtwork(
     modifier: Modifier = Modifier
 ) {
      val context = LocalContext.current
+     var hasVideoOutput by remember(player) {
+         mutableStateOf(player?.videoSize?.width?.let { width ->
+             width > 0 && (player.videoSize.height > 0)
+         } == true)
+     }
+     DisposableEffect(player) {
+         val listener = object : Player.Listener {
+             override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
+                 hasVideoOutput = videoSize.width > 0 && videoSize.height > 0
+             }
+         }
+         player?.addListener(listener)
+         onDispose {
+             player?.removeListener(listener)
+         }
+     }
      val artworkRequest = remember(thumbnailUrl) {
          ImageRequest.Builder(context)
              .data(thumbnailUrl)
@@ -51,9 +72,11 @@ fun PlayerArtwork(
              .build()
      }
 
+     val artworkShape = if (isVideoMode) RectangleShape else RoundedCornerShape(12.dp)
+
      Box(
         modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
+            .clip(artworkShape)
             .background(Color.Black)
             .pointerInput(Unit) {
                 var totalDrag = 0f
@@ -73,7 +96,7 @@ fun PlayerArtwork(
                 )
             }
     ) {
-        if (isVideoMode) {
+        if (isVideoMode && hasVideoOutput) {
              AndroidView(
                 factory = { context ->
                     PlayerView(context).apply {
@@ -86,7 +109,15 @@ fun PlayerArtwork(
                         )
                     }
                 },
+                update = { it.player = player },
                 modifier = Modifier.fillMaxSize()
+            )
+        } else if (isVideoMode) {
+            AsyncImage(
+                model = artworkRequest,
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop
             )
         } else if (hideArtwork) {
             Box(
@@ -117,7 +148,7 @@ fun PlayerArtwork(
                 model = artworkRequest,
                 contentDescription = null,
                 modifier = Modifier.fillMaxSize(),
-                contentScale = ContentScale.Crop
+                contentScale = ContentScale.Fit
             )
             
             if (isLoading) {

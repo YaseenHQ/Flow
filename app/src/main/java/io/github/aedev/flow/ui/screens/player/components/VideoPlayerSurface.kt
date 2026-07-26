@@ -14,6 +14,7 @@ import android.view.ViewGroup
 import android.view.ViewOutlineProvider
 import android.widget.FrameLayout
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -184,12 +185,13 @@ fun VideoPlayerSurface(
     val ambientFrame = rememberAmbientFrame(playerView, ambientActive)
 
     key(video.id) {
-      Box(modifier = modifier.fillMaxSize()) {
+      BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         if (ambientActive) {
             VideoAmbientBackground(
                 frame = ambientFrame.frame,
                 baseColor = ambientFrame.base,
                 accentColor = ambientFrame.accent,
+                isLandscape = maxWidth > maxHeight,
                 modifier = Modifier.fillMaxSize()
             )
         }

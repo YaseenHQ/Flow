@@ -29,6 +29,11 @@ internal fun LibraryMediaShelfRoute(
     onDownloadedMusicClick: (List<DownloadedTrack>, Int) -> Unit
 ) {
     val items by itemsFlow.collectAsStateWithLifecycle()
+    if (items.isEmpty()) {
+        LibraryEmptyShelf(title = title, onTitleClick = onTitleClick)
+        return
+    }
+
     LibraryMediaShelf(
         title = title,
         items = items,
@@ -52,6 +57,11 @@ internal fun LibraryPlaylistsShelf(
 ) {
     val videoPlaylists by videoPlaylistsFlow.collectAsStateWithLifecycle()
     val musicPlaylists by musicPlaylistsFlow.collectAsStateWithLifecycle()
+    if (videoPlaylists.isEmpty() && musicPlaylists.isEmpty()) {
+        LibraryEmptyShelf(title = title, onTitleClick = onTitleClick)
+        return
+    }
+
     LibraryShelf(title = title, onTitleClick = onTitleClick) {
         items(
             items = videoPlaylists,
@@ -88,6 +98,11 @@ internal fun LibraryVideoShelf(
     onVideoClick: (Video) -> Unit
 ) {
     val videos by videosFlow.collectAsStateWithLifecycle()
+    if (videos.isEmpty()) {
+        LibraryEmptyShelf(title = title, onTitleClick = onTitleClick)
+        return
+    }
+
     LibraryShelf(title = title, onTitleClick = onTitleClick) {
         items(
             items = videos,
@@ -110,6 +125,11 @@ internal fun LibraryShortsShelfRoute(
     onShortClick: (Video) -> Unit
 ) {
     val shorts by shortsFlow.collectAsStateWithLifecycle()
+    if (shorts.isEmpty()) {
+        LibraryEmptyShelf(title = title, onTitleClick = onTitleClick)
+        return
+    }
+
     LibraryShortsShelf(
         title = title,
         shorts = shorts,

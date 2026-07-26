@@ -622,7 +622,11 @@ class MainActivity : ComponentActivity() {
         )
         videoLifecycleLog("onStop")
         if (!isInPictureInPictureMode && !PictureInPictureHelper.isPopupActive) {
-            requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            // Keep the phone handoff behavior without forcing tablet windows into
+            // a portrait letterbox when the app goes to the background.
+            if (resources.configuration.smallestScreenWidthDp < 600) {
+                requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            }
             if (!cachedShortsBackgroundPlay) {
                 io.github.aedev.flow.player.shorts.ShortsPlayerPool.getInstance().pauseAll()
             }
@@ -774,7 +778,7 @@ class MainActivity : ComponentActivity() {
 
                 val client = AppProxyManager.applyTo(OkHttpClient.Builder()).build()
                 val request = Request.Builder()
-                    .url("https://api.github.com/repos/A-EDev/Flow/releases/latest")
+                    .url("https://api.github.com/repos/YaseenHQ/Flow/releases/latest")
                     .header("Accept", "application/vnd.github.v3+json")
                     .build()
                 
@@ -786,8 +790,8 @@ class MainActivity : ComponentActivity() {
                         val latestTag = json.get("tag_name").asString
                         val currentVersion = BuildConfig.VERSION_NAME
                         
-                        val cleanLatest = latestTag.removePrefix("v").split("-").first()
-                        val cleanCurrent = currentVersion.removePrefix("v").split("-").first()
+                        val cleanLatest = normalizeReleaseVersion(latestTag)
+                        val cleanCurrent = normalizeReleaseVersion(currentVersion)
                         
                         Log.d("MainActivity", "Latest tag: $latestTag, Current: $currentVersion, Comparing: $cleanLatest vs $cleanCurrent")
                         
@@ -797,7 +801,7 @@ class MainActivity : ComponentActivity() {
                                     .setTitle(getString(R.string.new_update_available))
                                     .setMessage(getString(R.string.update_download_prompt, latestTag))
                                     .setPositiveButton(getString(R.string.download)) { _, _ ->
-                                        ApkUpdateHelper.requestDownload(this@MainActivity, "https://github.com/A-EDev/Flow/releases/latest")
+                                        ApkUpdateHelper.requestDownload(this@MainActivity, "https://github.com/YaseenHQ/Flow/releases/latest")
                                     }
                                     .setNegativeButton(getString(R.string.maybe_later), null)
                                     .show()
@@ -816,8 +820,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun isNewerVersion(latest: String, current: String): Boolean {
-        val cleanLatest = latest.split("-").first()
-        val cleanCurrent = current.split("-").first()
+        val cleanLatest = normalizeReleaseVersion(latest)
+        val cleanCurrent = normalizeReleaseVersion(current)
         val latestParts = cleanLatest.split(".").mapNotNull { it.toIntOrNull() }
         val currentParts = cleanCurrent.split(".").mapNotNull { it.toIntOrNull() }
         
@@ -830,6 +834,9 @@ class MainActivity : ComponentActivity() {
         }
         return false
     }
+
+    private fun normalizeReleaseVersion(value: String): String =
+        value.removePrefix("flow-plus-").removePrefix("v").split("-").first()
 
     /**
      * Ask Android to whitelist this app from battery optimization / Doze mode.

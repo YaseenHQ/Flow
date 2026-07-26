@@ -11,6 +11,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Surface
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -23,6 +24,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -62,6 +64,8 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.ui.text.input.ImeAction
+import io.github.aedev.flow.ui.FlowWindowWidthSizeClass
+import io.github.aedev.flow.ui.flowWindowWidthSizeClass
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
@@ -70,7 +74,6 @@ fun SettingsScreen(
     onNavigateBack: () -> Unit,
     onNavigateToAppearance: () -> Unit,
     onNavigateToPlayerAppearance: () -> Unit,
-    onNavigateToDonations: () -> Unit,
     onNavigateToPersonality: () -> Unit,
     onNavigateToDownloads: () -> Unit,
     onNavigateToTimeManagement: () -> Unit,
@@ -92,6 +95,7 @@ fun SettingsScreen(
     onNavigateToSyncDevices: () -> Unit,
     onNavigateToExport: () -> Unit,
     onNavigateToSponsorBlockSettings: () -> Unit,
+    tabletDetailContent: (@Composable (String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -164,7 +168,7 @@ fun SettingsScreen(
                 try {
                     val client = AppProxyManager.applyTo(OkHttpClient.Builder()).build()
                     val request = Request.Builder()
-                        .url("https://api.github.com/repos/A-EDev/Flow/releases/latest")
+                        .url("https://api.github.com/repos/YaseenHQ/Flow/releases/latest")
                         .header("Accept", "application/vnd.github.v3+json")
                         .build()
                     val response = client.newCall(request).execute()
@@ -175,8 +179,8 @@ fun SettingsScreen(
                             if (body != null) {
                                 val json = JsonParser.parseString(body).asJsonObject
                                 val latestTag = json.get("tag_name").asString
-                                val cleanLatest = latestTag.removePrefix("v")
-                                val cleanCurrent = BuildConfig.VERSION_NAME.removePrefix("v")
+                                val cleanLatest = latestTag.removePrefix("flow-plus-").removePrefix("v").split("-").first()
+                                val cleanCurrent = BuildConfig.VERSION_NAME.removePrefix("flow-plus-").removePrefix("v").split("-").first()
                                 val latestParts = cleanLatest.split(".").mapNotNull { it.toIntOrNull() }
                                 val currentParts = cleanCurrent.split(".").mapNotNull { it.toIntOrNull() }
                                 var isNewer = false
@@ -228,34 +232,33 @@ fun SettingsScreen(
     val secAbout = androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.settings_header_about)
 
     val allSettingsEntries = listOf(
-        SettingSearchEntry(Icons.Outlined.Psychology, androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.flow_control_center), androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.neural_interest_map_subtitle), secFlowEngine, onNavigateToPersonality),
-        SettingSearchEntry(Icons.Outlined.Palette, androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.settings_item_theme), "", secAppearance, onNavigateToAppearance),
-        SettingSearchEntry(Icons.Outlined.Language, androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.settings_item_app_language), currentAppLanguageLabel, secAppearance) { showAppLanguageDialog = true },
-        SettingSearchEntry(Icons.Outlined.AppShortcut, androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.settings_item_app_icon), androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.settings_item_app_icon_subtitle), secAppearance, onNavigateToAppIconPicker),
-        SettingSearchEntry(Icons.Outlined.Tune, androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.settings_item_player_appearance), androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.settings_item_player_appearance_subtitle), secAppearance, onNavigateToPlayerAppearance),
-        SettingSearchEntry(Icons.Outlined.GridView, androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.settings_item_content_display), androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.settings_item_content_display_subtitle), secAppearance, onNavigateToContentSettings),
-        SettingSearchEntry(Icons.Outlined.Schedule, androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.settings_item_datetime), androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.settings_item_datetime_subtitle), secAppearance, onNavigateToDateTimeSettings),
-        SettingSearchEntry(Icons.Outlined.FilterAlt, androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.settings_item_content_prefs), androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.settings_item_content_prefs_subtitle), secContentPlayback, onNavigateToUserPreferences),
-        SettingSearchEntry(Icons.Outlined.PlayCircle, androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.settings_item_player), androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.settings_item_player_subtitle), secContentPlayback, onNavigateToPlayerSettings),
-        SettingSearchEntry(Icons.Outlined.Public, androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.settings_item_proxy), androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.settings_item_proxy_subtitle), secContentPlayback, onNavigateToProxySettings),
-        SettingSearchEntry(io.github.aedev.flow.R.drawable.ic_block, androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.sb_settings_title), androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.sb_settings_subtitle), secContentPlayback, onNavigateToSponsorBlockSettings),
-        SettingSearchEntry(Icons.Outlined.HighQuality, androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.settings_item_quality), androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.settings_item_quality_subtitle), secContentPlayback, onNavigateToVideoQuality),
-        SettingSearchEntry(Icons.Outlined.Slideshow, androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.shorts_quality_settings_title), androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.shorts_quality_settings_subtitle), secContentPlayback, onNavigateToShortsQuality),
-        SettingSearchEntry(Icons.Outlined.Speed, androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.settings_item_buffer), androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.settings_item_buffer_subtitle), secContentPlayback, onNavigateToBufferSettings),
-        SettingSearchEntry(Icons.Outlined.Download, androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.settings_item_downloads), androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.settings_item_downloads_subtitle), secContentPlayback, onNavigateToDownloads),
-        SettingSearchEntry(Icons.Outlined.TrendingUp, androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.settings_item_region), REGION_NAMES[currentRegion] ?: currentRegion, secContentPlayback) { showRegionDialog = true },
-        SettingSearchEntry(Icons.Outlined.NotificationsNone, androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.settings_item_notifications), androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.settings_item_notifications_subtitle), secNotifications, onNavigateToNotifications),
-        SettingSearchEntry(Icons.Outlined.History, androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.settings_item_search_history), androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.settings_item_search_history_subtitle), secDataManagement, onNavigateToSearchHistory),
-        SettingSearchEntry(Icons.Outlined.Schedule, androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.settings_item_time_management), androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.settings_item_time_management_subtitle), secDataManagement, onNavigateToTimeManagement),
-        SettingSearchEntry(Icons.Outlined.FileUpload, androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.settings_item_export_data), androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.settings_item_export_data_subtitle), secDataManagement, onNavigateToExport),
-        SettingSearchEntry(Icons.Outlined.FileDownload, androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.settings_item_import_data), androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.settings_item_import_data_subtitle), secDataManagement, onNavigateToImport),
-        SettingSearchEntry(Icons.Outlined.Schedule, androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.auto_backup_title), androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.auto_backup_subtitle), secDataManagement, onNavigateToAutoBackup),
-        SettingSearchEntry(Icons.Outlined.Devices, androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.sync_devices_title), androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.sync_devices_subtitle), secDataManagement, onNavigateToSyncDevices),
-        SettingSearchEntry(Icons.Outlined.Info, androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.settings_item_about_flow), androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.settings_item_about_flow_subtitle), secAbout, onNavigateToAbout),
-        SettingSearchEntry(Icons.Outlined.BugReport, androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.settings_item_diagnostics), androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.settings_item_diagnostics_subtitle), secAbout, onNavigateToDiagnostics),
-        SettingSearchEntry(Icons.Outlined.VolunteerActivism, androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.settings_item_support), androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.settings_item_support_subtitle), secAbout, onNavigateToDonations)
+        SettingSearchEntry(Icons.Outlined.Psychology, androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.flow_control_center), androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.neural_interest_map_subtitle), secFlowEngine, onNavigateToPersonality, "personality"),
+        SettingSearchEntry(Icons.Outlined.Palette, androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.settings_item_theme), "", secAppearance, onNavigateToAppearance, "settings/appearance"),
+        SettingSearchEntry(Icons.Outlined.Language, androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.settings_item_app_language), currentAppLanguageLabel, secAppearance, { showAppLanguageDialog = true }, "app_language"),
+        SettingSearchEntry(Icons.Outlined.AppShortcut, androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.settings_item_app_icon), androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.settings_item_app_icon_subtitle), secAppearance, onNavigateToAppIconPicker, "settings/app_icon"),
+        SettingSearchEntry(Icons.Outlined.Tune, androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.settings_item_player_appearance), androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.settings_item_player_appearance_subtitle), secAppearance, onNavigateToPlayerAppearance, "settings/player_appearance"),
+        SettingSearchEntry(Icons.Outlined.GridView, androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.settings_item_content_display), androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.settings_item_content_display_subtitle), secAppearance, onNavigateToContentSettings, "settings/content"),
+        SettingSearchEntry(Icons.Outlined.Schedule, androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.settings_item_datetime), androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.settings_item_datetime_subtitle), secAppearance, onNavigateToDateTimeSettings, "settings/datetime"),
+        SettingSearchEntry(Icons.Outlined.FilterAlt, androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.settings_item_content_prefs), androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.settings_item_content_prefs_subtitle), secContentPlayback, onNavigateToUserPreferences, "settings/user_preferences"),
+        SettingSearchEntry(Icons.Outlined.PlayCircle, androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.settings_item_player), androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.settings_item_player_subtitle), secContentPlayback, onNavigateToPlayerSettings, "settings/player"),
+        SettingSearchEntry(Icons.Outlined.Public, androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.settings_item_proxy), androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.settings_item_proxy_subtitle), secContentPlayback, onNavigateToProxySettings, "settings/proxy"),
+        SettingSearchEntry(io.github.aedev.flow.R.drawable.ic_block, androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.sb_settings_title), androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.sb_settings_subtitle), secContentPlayback, onNavigateToSponsorBlockSettings, "settings/sponsorblock"),
+        SettingSearchEntry(Icons.Outlined.HighQuality, androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.settings_item_quality), androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.settings_item_quality_subtitle), secContentPlayback, onNavigateToVideoQuality, "settings/video_quality"),
+        SettingSearchEntry(Icons.Outlined.Slideshow, androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.shorts_quality_settings_title), androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.shorts_quality_settings_subtitle), secContentPlayback, onNavigateToShortsQuality, "settings/shorts_quality"),
+        SettingSearchEntry(Icons.Outlined.Speed, androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.settings_item_buffer), androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.settings_item_buffer_subtitle), secContentPlayback, onNavigateToBufferSettings, "settings/buffer"),
+        SettingSearchEntry(Icons.Outlined.Download, androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.settings_item_downloads), androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.settings_item_downloads_subtitle), secContentPlayback, onNavigateToDownloads, "settings/downloads"),
+        SettingSearchEntry(Icons.Outlined.TrendingUp, androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.settings_item_region), REGION_NAMES[currentRegion] ?: currentRegion, secContentPlayback, { showRegionDialog = true }, "region"),
+        SettingSearchEntry(Icons.Outlined.NotificationsNone, androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.settings_item_notifications), androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.settings_item_notifications_subtitle), secNotifications, onNavigateToNotifications, "settings/notifications"),
+        SettingSearchEntry(Icons.Outlined.History, androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.settings_item_search_history), androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.settings_item_search_history_subtitle), secDataManagement, onNavigateToSearchHistory, "settings/search_history"),
+        SettingSearchEntry(Icons.Outlined.Schedule, androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.settings_item_time_management), androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.settings_item_time_management_subtitle), secDataManagement, onNavigateToTimeManagement, "settings/time_management"),
+        SettingSearchEntry(Icons.Outlined.FileUpload, androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.settings_item_export_data), androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.settings_item_export_data_subtitle), secDataManagement, onNavigateToExport, "settings/export"),
+        SettingSearchEntry(Icons.Outlined.FileDownload, androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.settings_item_import_data), androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.settings_item_import_data_subtitle), secDataManagement, onNavigateToImport, "settings/import"),
+        SettingSearchEntry(Icons.Outlined.Schedule, androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.auto_backup_title), androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.auto_backup_subtitle), secDataManagement, onNavigateToAutoBackup, "settings/auto_backup"),
+        SettingSearchEntry(Icons.Outlined.Devices, androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.sync_devices_title), androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.sync_devices_subtitle), secDataManagement, onNavigateToSyncDevices, "settings/sync_devices"),
+        SettingSearchEntry(Icons.Outlined.Info, androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.settings_item_about_flow), androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.settings_item_about_flow_subtitle), secAbout, onNavigateToAbout, "settings/about"),
+        SettingSearchEntry(Icons.Outlined.BugReport, androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.settings_item_diagnostics), androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.settings_item_diagnostics_subtitle), secAbout, onNavigateToDiagnostics, "settings/diagnostics")
     ) + if (BuildConfig.UPDATER_ENABLED) listOf(
-        SettingSearchEntry(Icons.Outlined.Update, androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.check_for_updates), androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.check_for_updates_subtitle), secAbout, onCheckForUpdatesClick)
+        SettingSearchEntry(Icons.Outlined.Update, androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.check_for_updates), androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.check_for_updates_subtitle), secAbout, onCheckForUpdatesClick, "updates")
     ) else emptyList()
     val filteredEntries = if (searchQuery.isBlank()) emptyList() else allSettingsEntries.filter { entry ->
         entry.title.contains(searchQuery, ignoreCase = true) ||
@@ -325,11 +328,25 @@ fun SettingsScreen(
         },
         modifier = modifier
     ) { paddingValues ->
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(paddingValues)
+                .background(MaterialTheme.colorScheme.background)
+        ) {
+            val windowWidthSizeClass = flowWindowWidthSizeClass(maxWidth)
+            val showTabletSplit = windowWidthSizeClass != FlowWindowWidthSizeClass.Compact &&
+                tabletDetailContent != null &&
+                !isSearchActive
+            var selectedDestination by rememberSaveable {
+                mutableStateOf(allSettingsEntries.firstOrNull()?.destination.orEmpty())
+            }
+            val settingsListState = rememberLazyListState()
+
         if (isSearchActive && searchQuery.isNotBlank()) {
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(paddingValues)
                     .background(MaterialTheme.colorScheme.background),
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -363,14 +380,71 @@ fun SettingsScreen(
                 }
             }
         } else {
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(paddingValues)
-                .background(MaterialTheme.colorScheme.background),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.TopCenter
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .widthIn(
+                            max = if (windowWidthSizeClass == FlowWindowWidthSizeClass.Expanded) {
+                                1160.dp
+                            } else {
+                                840.dp
+                            }
+                        )
+                        .fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.background)
+                ) {
+                    if (showTabletSplit) {
+                        LazyColumn(
+                            modifier = Modifier
+                                .widthIn(min = 320.dp, max = 400.dp)
+                                .fillMaxHeight(),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            items(
+                                count = allSettingsEntries.size,
+                                key = { index -> allSettingsEntries[index].destination }
+                            ) { index ->
+                                val entry = allSettingsEntries[index]
+                                SettingsNavigationItem(
+                                    entry = entry,
+                                    selected = entry.destination == selectedDestination,
+                                    onClick = {
+                                        if (entry.destination == "app_language" ||
+                                            entry.destination == "region" ||
+                                            entry.destination == "updates"
+                                        ) {
+                                            entry.onClick()
+                                        } else {
+                                            selectedDestination = entry.destination
+                                        }
+                                    }
+                                )
+                            }
+                        }
+                        VerticalDivider(
+                            modifier = Modifier.fillMaxHeight(),
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                        ) {
+                            tabletDetailContent?.invoke(selectedDestination)
+                        }
+                    } else {
+                        LazyColumn(
+                            state = settingsListState,
+                            modifier = Modifier
+                                .fillMaxSize(),
+                            contentPadding = PaddingValues(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(16.dp)
+                        ) {
             // =================================================
 // 🧠 MY FLOW PERSONALITY (FLOW EXCLUSIVE FEATURE)
 // =================================================
@@ -822,7 +896,7 @@ item {
                     )
                 }
             }
-            
+
             // =================================================
             // NOTIFICATIONS
             // =================================================
@@ -889,7 +963,7 @@ item {
                     )
                 }
             }
-            
+
             // =================================================
             // ABOUT
             // =================================================
@@ -922,16 +996,14 @@ item {
                         )
                         HorizontalDivider(Modifier.padding(start = 56.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
                     }
-                    SettingsItem(
-                        icon = Icons.Outlined.VolunteerActivism,
-                        title = androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.settings_item_support),
-                        subtitle = androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.settings_item_support_subtitle),
-                        onClick = onNavigateToDonations
-                    )
+                }
+            }
+                    }
                 }
             }
         }
         }
+    }
     }
 
     if (showDeepFlowDurationDialog) {
@@ -1039,7 +1111,7 @@ item {
                 confirmButton = {
                     Button(onClick = {
                         updateAvailableTag = null
-                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/A-EDev/Flow/releases/latest"))
+                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/YaseenHQ/Flow/releases/latest"))
                         context.startActivity(intent)
                     }) {
                         Text(androidx.compose.ui.res.stringResource(io.github.aedev.flow.R.string.download))
@@ -1304,8 +1376,47 @@ private data class SettingSearchEntry(
     val title: String,
     val subtitle: String,
     val sectionLabel: String,
-    val onClick: () -> Unit
+    val onClick: () -> Unit,
+    val destination: String
 )
+
+@Composable
+private fun SettingsNavigationItem(
+    entry: SettingSearchEntry,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    Column {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            color = if (selected) {
+                MaterialTheme.colorScheme.secondaryContainer
+            } else {
+                Color.Transparent
+            },
+            shape = MaterialTheme.shapes.medium
+        ) {
+            when (entry.icon) {
+                is ImageVector -> SettingsItem(
+                    icon = entry.icon,
+                    title = entry.title,
+                    subtitle = entry.subtitle,
+                    onClick = onClick
+                )
+                is Int -> SettingsItem(
+                    icon = painterResource(entry.icon),
+                    title = entry.title,
+                    subtitle = entry.subtitle,
+                    onClick = onClick
+                )
+            }
+        }
+        HorizontalDivider(
+            modifier = Modifier.padding(horizontal = 16.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+        )
+    }
+}
 
 @Composable
 private fun SettingsSearchResultItem(
