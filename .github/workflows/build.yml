@@ -133,8 +133,12 @@ jobs:
       - name: Rename APKs for release
         run: |
           VERSION="${GITHUB_REF#refs/tags/}"
-          mv dist/app-github-release.apk "dist/FlowPlus-${VERSION}-github.apk"
-          mv dist/app-foss-release.apk "dist/FlowPlus-${VERSION}-foss.apk"
+          GITHUB_APK="$(find dist -type f -name 'app-github-release*.apk' | head -n 1)"
+          FOSS_APK="$(find dist -type f -name 'app-foss-release*.apk' | head -n 1)"
+          test -n "$GITHUB_APK"
+          test -n "$FOSS_APK"
+          mv "$GITHUB_APK" "dist/FlowPlus-${VERSION}-github.apk"
+          mv "$FOSS_APK" "dist/FlowPlus-${VERSION}-foss.apk"
 
       - name: Get version from tag
         id: get_version
